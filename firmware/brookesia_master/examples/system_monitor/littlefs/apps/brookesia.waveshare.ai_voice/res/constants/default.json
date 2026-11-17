@@ -1,0 +1,34 @@
+{
+    "type": "constant",
+    "data": {
+        "ai": {
+            "layout": {
+                "pageX": "24dp",
+                "pageY": "64dp",
+                "pageWidth": "${expr(${env.widthDp} - 48dp)}",
+                "pageHeight": "${expr(${env.heightDp} - 88dp)}",
+                "gap": "12dp",
+                "headerHeight": "56dp",
+                "cardRadius": "20dp",
+                "cardPadding": "24dp",
+                "cardGap": "14dp",
+                "buttonHeight": "56dp",
+                "buttonRadius": "14dp",
+                "rowHeight": "68dp",
+                "rowRadius": "12dp",
+                "rowPadding": "16dp",
+                "backWidth": "96dp"
+            },
+            "font": {
+                "title": "26sp",
+                "status": "16sp",
+                "user": "16sp",
+                "agent": "22sp",
+                "hint": "14sp",
+                "button": "18sp",
+                "rowTitle": "16sp",
+                "rowValue": "16sp"
+            }
+        }
+    }
+}

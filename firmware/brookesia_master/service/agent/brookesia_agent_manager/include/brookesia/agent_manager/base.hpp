@@ -241,6 +241,19 @@ protected:
     }
 
     /**
+     * @brief Optional hook invoked for every audio front-end event.
+     *
+     * Called from the AFE dispatch context for wake-word and VAD transitions.
+     * Implementations must return quickly and defer blocking work to a task.
+     *
+     * @param[in] event AFE event.
+     */
+    virtual void on_afe_event(service::dataflow::AudioAfeEvent event)
+    {
+        (void)event;
+    }
+
+    /**
      * @brief Update agent-specific runtime configuration.
      *
      * @param[in] info JSON object with implementation-defined contents.

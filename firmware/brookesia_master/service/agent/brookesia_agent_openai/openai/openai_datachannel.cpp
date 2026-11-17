@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "private/utils.hpp"
 #include "openai_datachannel.hpp"
+#include "openai_tools.hpp"
 
 namespace esp_brookesia::agent {
 
@@ -126,6 +127,25 @@ bool handle_response_function_call_arguments_delta(const cJSON *json, const char
 bool handle_response_function_call_arguments_done(const cJSON *json, const char *message, OpenaiDataChannelMessageType message_type)
 {
     BROOKESIA_LOG_TRACE_GUARD();
+
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(json, "name");
+    const cJSON *call_id = cJSON_GetObjectItemCaseSensitive(json, "call_id");
+    const cJSON *arguments = cJSON_GetObjectItemCaseSensitive(json, "arguments");
+
+    if (!cJSON_IsString(name) || !cJSON_IsString(call_id)) {
+        BROOKESIA_LOGW("Function call event without name or call_id");
+        return true;
+    }
+
+    BROOKESIA_LOGI(
+        "Function call: %1%, arguments: %2%", name->valuestring,
+        cJSON_IsString(arguments) ? arguments->valuestring : "{}"
+    );
+
+    (void)openai_tools_schedule(
+        call_id->valuestring, name->valuestring,
+        cJSON_IsString(arguments) ? arguments->valuestring : "{}"
+    );
 
     return true;
 }
@@ -360,8 +380,8 @@ static MessageHandlerMapping message_handlers[] = {
     {OpenaiDataChannelMessageType::ResponseAudioTranscriptDone, "response.audio_transcript.done", handle_response_audio_transcript_done},
     {OpenaiDataChannelMessageType::ResponseContentPartAdded, "response.content_part.added", handle_response_content_part_added},
     {OpenaiDataChannelMessageType::ResponseContentPartDone, "response.content_part.done", handle_response_content_part_done},
-    {OpenaiDataChannelMessageType::ResponseFunctionCallArgumentsDelta, "response.function_call.delta", handle_response_function_call_arguments_delta},
-    {OpenaiDataChannelMessageType::ResponseFunctionCallArgumentsDone, "response.function_call.done", handle_response_function_call_arguments_done},
+    {OpenaiDataChannelMessageType::ResponseFunctionCallArgumentsDelta, "response.function_call_arguments.delta", handle_response_function_call_arguments_delta},
+    {OpenaiDataChannelMessageType::ResponseFunctionCallArgumentsDone, "response.function_call_arguments.done", handle_response_function_call_arguments_done},
     {OpenaiDataChannelMessageType::ResponseDone, "response.done", handle_response_done},
 
     // Input audio buffer handlers

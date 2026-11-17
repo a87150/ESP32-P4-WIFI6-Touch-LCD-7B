@@ -186,6 +186,14 @@ bool BatteryAdcImpl::get_state(State &state)
     next.voltage_mv = voltage_mv;
     next.percentage = estimate_percentage(voltage_mv);
 
+    // Low-rate diagnostic log: this makes the battery voltage visible while
+    // bringing up the power path. Remove or raise the interval once the
+    // status-bar battery indicator consumes the state directly.
+    static uint32_t log_counter = 0;
+    if ((log_counter++ % 5) == 0) {
+        BROOKESIA_LOGI("Battery ADC: voltage=%1% mV, percentage=%2%%%", voltage_mv, next.percentage.value_or(0));
+    }
+
     if (is_charge_adc_valid_internal()) {
         uint32_t charge_voltage_mv = 0;
         if (read_charge_adc_mv(charge_voltage_mv)) {

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <ctime>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -446,13 +447,34 @@ void ShellApp::refresh_battery_status()
         return;
     }
 
-    // This board exposes the battery connector to the charger only; there is
-    // no battery voltage or charger STAT route to the P4. Report the power
-    // source we can actually detect instead of inventing a percentage.
     bool usb_connected = false;
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
     usb_connected = usb_serial_jtag_is_connected();
 #endif
+
+    // The board has a BAT -> R92 200K / R93 100K divider on GPIO20
+    // (ADC1 channel 4). Query it on every status-clock tick so the HAL's
+    // diagnostic log exposes the measured voltage while the USB-unplug power
+    // path is being characterized. When running from the battery, show the
+    // measured percentage instead of the generic "BATTERY" label.
+    std::optional<DeviceHelper::PowerBatteryState> battery_state;
+    if (DeviceHelper::is_available()) {
+        auto result = DeviceHelper::call_function_sync<boost::json::object>(
+                          DeviceHelper::FunctionId::GetPowerBatteryState
+                      );
+        if (result) {
+            DeviceHelper::PowerBatteryState state;
+            if (BROOKESIA_DESCRIBE_FROM_JSON(*result, state)) {
+                battery_state = state;
+            }
+        }
+    }
+
+    std::string battery_text = usb_connected ? "USB" : "BATTERY";
+    if (!usb_connected && battery_state.has_value() && battery_state->percentage.has_value()) {
+        battery_text = std::to_string(static_cast<int>(battery_state->percentage.value())) + "%";
+    }
+
     const auto environment = owner_.get_environment();
     const bool portrait = environment.height_px > environment.width_px;
     const auto icon_color = usb_connected ? "${color.success.fill}" : "${color.text.muted}";
@@ -466,7 +488,7 @@ void ShellApp::refresh_battery_status()
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_BATTERY_TEXT_PATH,
         .key = "battery_text",
-        .value = usb_connected ? "USB" : "BATTERY",
+        .value = battery_text,
     });
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_BATTERY_TEXT_PATH,

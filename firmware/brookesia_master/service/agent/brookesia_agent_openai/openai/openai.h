@@ -28,6 +28,7 @@ typedef struct {
     audio_event_handler_t audio_event_handler;
     const char           *model;
     const char           *api_key;
+    const char           *base_url; /*!< Optional API base URL. NULL/empty means https://api.openai.com */
     const char           *voice;
     uint32_t              connect_timeout_ms;
     void *ctx;
@@ -44,6 +45,9 @@ esp_err_t openai_stop(void);
 void openai_send_audio(uint8_t *data, size_t size);
 
 esp_err_t openai_send_text(const char *text);
+
+/* Send a raw Realtime JSON event over the WebRTC data channel. */
+esp_err_t openai_send_data_channel(const char *text);
 
 #ifdef __cplusplus
 }

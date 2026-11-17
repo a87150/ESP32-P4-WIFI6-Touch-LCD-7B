@@ -38,6 +38,18 @@ bool Openai::on_init()
         BROOKESIA_AGENT_OPENAI_VER_PATCH
     );
 
+    // Forward the assistant transcript parsed from the realtime data channel
+    // to the agent manager so applications can display the spoken text.
+    datachannel_connection_ = openai_datachannel_connect_signal(
+    [this](OpenaiDataChannelMessageType type, OpenaiDataChannelMessage text) {
+        if (type != OpenaiDataChannelMessageType::ResponseOutputItemDone || text.empty()) {
+            return;
+        }
+        if (!set_agent_speaking_text(text)) {
+            BROOKESIA_LOGW("Failed to publish OpenAI transcript");
+        }
+    });
+
     return true;
 }
 
@@ -65,6 +77,7 @@ bool Openai::on_activate()
         },
         .model = info.model.empty() ? OPENAI_DEFAULT_MODEL : info.model.c_str(),
         .api_key = info.api_key.c_str(),
+        .base_url = info.base_url.c_str(),
         .voice = info.voice.empty() ? OPENAI_DEFAULT_VOICE : info.voice.c_str(),
         .connect_timeout_ms = OPENAI_DEFAULT_CONNECT_TIMEOUT_MS,
         .ctx = this,

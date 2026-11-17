@@ -1,0 +1,25 @@
+{
+    "type": "screenFlow",
+    "id": "ai_voice_flow",
+    "screens": [
+        "ai_voice",
+        "ai_settings"
+    ],
+    "initial": "ai_voice",
+    "transitions": [
+        {
+            "from": [
+                "ai_voice"
+            ],
+            "action": "open_settings",
+            "to": "ai_settings"
+        },
+        {
+            "from": [
+                "ai_settings"
+            ],
+            "action": "close_settings",
+            "to": "ai_voice"
+        }
+    ]
+}

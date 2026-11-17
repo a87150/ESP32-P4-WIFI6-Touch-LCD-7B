@@ -35,6 +35,20 @@ dependencies:
     version: "0.8.*"
     override_path: ../../../service/network/brookesia_service_sntp
 
+  # AI agents (voice conversation)
+  espressif/brookesia_agent_manager:
+    version: "0.8.*"
+    override_path: ../../../service/agent/brookesia_agent_manager
+    require: public
+  espressif/brookesia_agent_openai:
+    version: "0.8.*"
+    override_path: ../../../service/agent/brookesia_agent_openai
+    require: public
+  espressif/brookesia_agent_deepseek:
+    version: "0.8.*"
+    override_path: ../../../service/agent/brookesia_agent_deepseek
+    require: public
+
   # GUI
   espressif/brookesia_gui_lvgl:
     version: "0.8.*"

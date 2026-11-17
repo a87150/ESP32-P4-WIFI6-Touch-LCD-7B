@@ -11,14 +11,129 @@
 #include "brookesia/system_super.hpp"
 #include "modules/general_services.hpp"
 #include "modules/display.hpp"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "esp_system.h"
+#include "driver/usb_serial_jtag.h"
 
 using namespace esp_brookesia;
 
 #include "bt_service.h"
 
+namespace {
+
+const char *reset_reason_name(esp_reset_reason_t reason)
+{
+    switch (reason) {
+    case ESP_RST_UNKNOWN:
+        return "UNKNOWN";
+    case ESP_RST_POWERON:
+        return "POWERON";
+    case ESP_RST_EXT:
+        return "EXT";
+    case ESP_RST_SW:
+        return "SW";
+    case ESP_RST_PANIC:
+        return "PANIC";
+    case ESP_RST_INT_WDT:
+        return "INT_WDT";
+    case ESP_RST_TASK_WDT:
+        return "TASK_WDT";
+    case ESP_RST_WDT:
+        return "WDT";
+    case ESP_RST_DEEPSLEEP:
+        return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:
+        return "BROWNOUT";
+    case ESP_RST_SDIO:
+        return "SDIO";
+    case ESP_RST_USB:
+        return "USB";
+    case ESP_RST_JTAG:
+        return "JTAG";
+    case ESP_RST_EFUSE:
+        return "EFUSE";
+    case ESP_RST_PWR_GLITCH:
+        return "PWR_GLITCH";
+    case ESP_RST_CPU_LOCKUP:
+        return "CPU_LOCKUP";
+    default:
+        return "OTHER";
+    }
+}
+
+struct ResetHistory {
+    uint8_t previous;
+    uint8_t current;
+};
+
+ResetHistory read_reset_history()
+{
+    ResetHistory history = {0xFF, 0xFF};
+    nvs_handle_t handle;
+    if (nvs_open("boot_diag", NVS_READONLY, &handle) == ESP_OK) {
+        nvs_get_u8(handle, "previous", &history.previous);
+        nvs_get_u8(handle, "current", &history.current);
+        nvs_close(handle);
+    }
+    return history;
+}
+
+void record_reset_reason()
+{
+    if (nvs_flash_init() != ESP_OK) {
+        return;
+    }
+    const auto history = read_reset_history();
+    const auto current = static_cast<uint8_t>(esp_reset_reason());
+    nvs_handle_t handle;
+    if (nvs_open("boot_diag", NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    nvs_set_u8(handle, "previous", history.current);
+    nvs_set_u8(handle, "current", current);
+    nvs_commit(handle);
+    nvs_close(handle);
+
+    BROOKESIA_LOGI(
+        "Reset reason: current=%1% (%2%), previous=%3% (%4%)",
+        static_cast<int>(current), reset_reason_name(static_cast<esp_reset_reason_t>(current)),
+        static_cast<int>(history.current), reset_reason_name(static_cast<esp_reset_reason_t>(history.current))
+    );
+}
+
+void start_reset_reason_reporter()
+{
+    boost::thread([]() {
+        bool was_connected = false;
+        bool reported = false;
+        while (true) {
+            const bool connected = usb_serial_jtag_is_connected();
+            if (connected && !was_connected && !reported) {
+                reported = true;
+                const auto history = read_reset_history();
+                BROOKESIA_LOGI(
+                    "USB reconnected: unplug/boot reason=%1% (%2%), plug/boot reason=%3% (%4%)",
+                    static_cast<int>(history.previous),
+                    reset_reason_name(static_cast<esp_reset_reason_t>(history.previous)),
+                    static_cast<int>(history.current),
+                    reset_reason_name(static_cast<esp_reset_reason_t>(history.current))
+                );
+            }
+            was_connected = connected;
+            boost::this_thread::sleep_for(boost::chrono::milliseconds(500));
+        }
+    }).detach();
+}
+
+} // namespace
+
 extern "C" void app_main(void)
 {
     BROOKESIA_LOGI("\n\n=== System Monitor (Brookesia 0.8) ===\n");
+
+    record_reset_reason();
+    start_reset_reason_reporter();
 
     /* Bring up the on-board ESP32-C6 BLE controller (advertising + GAP scan). */
     bt_service_start();

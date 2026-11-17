@@ -7,6 +7,7 @@
 #include "freertos/event_groups.h"
 #include "esp_peer_default.h"
 #include "esp_log.h"
+#include "media_lib_adapter.h"
 #include <cJSON.h>
 
 #include "openai.h"
@@ -61,6 +62,77 @@ static char *esp_peer_state_to_str(esp_peer_state_t state)
     }
 }
 
+static cJSON *build_function_tool(
+    const char *name, const char *description, const char *param_name, const char *param_description,
+    bool numeric
+)
+{
+    cJSON *tool = cJSON_CreateObject();
+    if (tool == NULL) {
+        return NULL;
+    }
+    cJSON_AddStringToObject(tool, "type", "function");
+    cJSON_AddStringToObject(tool, "name", name);
+    cJSON_AddStringToObject(tool, "description", description);
+
+    cJSON *parameters = cJSON_CreateObject();
+    cJSON_AddStringToObject(parameters, "type", "object");
+    cJSON *properties = cJSON_CreateObject();
+    cJSON *property = cJSON_CreateObject();
+    cJSON_AddStringToObject(property, "type", numeric ? "number" : "string");
+    cJSON_AddStringToObject(property, "description", param_description);
+    cJSON_AddItemToObject(properties, param_name, property);
+    cJSON_AddItemToObject(parameters, "properties", properties);
+
+    cJSON *required = cJSON_CreateArray();
+    cJSON_AddItemToArray(required, cJSON_CreateString(param_name));
+    cJSON_AddItemToObject(parameters, "required", required);
+
+    cJSON_AddItemToObject(tool, "parameters", parameters);
+    return tool;
+}
+
+static void add_device_tools(cJSON *session)
+{
+    cJSON_AddStringToObject(
+        session, "instructions",
+        "You are the built-in voice assistant of an ESP32-P4 touchscreen device. "
+        "Answer briefly and naturally in the user's language. "
+        "When the user asks to open an app, change the volume, or change the screen brightness, "
+        "call the matching tool instead of only describing the action. "
+        "After a tool succeeds, confirm the result in one short sentence."
+    );
+
+    cJSON *tools = cJSON_CreateArray();
+    if (tools == NULL) {
+        return;
+    }
+    cJSON_AddItemToArray(
+        tools,
+        build_function_tool(
+            "open_app",
+            "Open an installed app on the device by its display name, for example Settings, Files, Music or AI Voice.",
+            "name", "App display name as the user said it.", false
+        )
+    );
+    cJSON_AddItemToArray(
+        tools,
+        build_function_tool(
+            "set_volume", "Set the device playback volume.",
+            "volume", "Target volume percentage in the range 0-100.", true
+        )
+    );
+    cJSON_AddItemToArray(
+        tools,
+        build_function_tool(
+            "set_brightness", "Set the device screen backlight brightness.",
+            "brightness", "Target brightness percentage in the range 0-100.", true
+        )
+    );
+    cJSON_AddItemToObject(session, "tools", tools);
+    cJSON_AddStringToObject(session, "tool_choice", "auto");
+}
+
 static int peer_state_handler(esp_peer_state_t state, void *ctx)
 {
     (void)ctx;
@@ -100,6 +172,7 @@ static int peer_msg_handler(esp_peer_msg_t *msg, void *ctx)
         cJSON_AddStringToObject(output, "voice", voice);
         cJSON_AddItemToObject(audio, "output", output);
         cJSON_AddItemToObject(session, "audio", audio);
+        add_device_tools(session);
         char *session_json = cJSON_PrintUnformatted(session);
         cJSON_Delete(session);
         if (session_json == NULL) {
@@ -108,8 +181,10 @@ static int peer_msg_handler(esp_peer_msg_t *msg, void *ctx)
             return -1;
         }
 
-        int status = https_post_realtime_call(openai.config.api_key, (char *)msg->data, session_json,
-                                              (char *)sdp_msg.data);
+        int status = https_post_realtime_call(
+                           openai.config.base_url, openai.config.api_key, (char *)msg->data, session_json,
+                           (char *)sdp_msg.data
+                       );
         free(session_json);
         if (status < 200 || status >= 300 || sdp_msg.data[0] == '\0') {
             ESP_LOGE(TAG, "Realtime call failed, HTTP status=%d, body=%s", status, (char *)sdp_msg.data);
@@ -168,6 +243,18 @@ esp_err_t openai_init(openai_config_t *config)
     if (config == NULL || config->api_key == NULL || config->api_key[0] == '\0') {
         ESP_LOGE(TAG, "OpenAI API key is empty. Set it in menuconfig: Example Audio Configuration -> OpenAI API Key");
         return ESP_ERR_INVALID_ARG;
+    }
+
+    /* esp_peer allocates its mutexes / threads through the media_lib OS
+     * abstraction. Without registering the default adapter those calls fail
+     * and peer creation returns ESP_PEER_ERR_NO_MEM. */
+    static bool media_lib_ready = false;
+    if (!media_lib_ready) {
+        esp_err_t media_ret = media_lib_add_default_adapter();
+        if (media_ret != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to register media_lib adapter: %d", (int)media_ret);
+        }
+        media_lib_ready = true;
     }
 
     esp_peer_default_cfg_t peer_cfg = {
@@ -335,5 +422,19 @@ esp_err_t openai_send_text(const char *text)
     };
     int ret = esp_peer_send_data(openai.peer, &data_frame);
     free(send_text);
+    return ret == ESP_PEER_ERR_NONE ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t openai_send_data_channel(const char *text)
+{
+    if ((openai.peer == NULL) || (text == NULL) || (text[0] == '\0')) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_peer_data_frame_t data_frame = {
+        .type = ESP_PEER_DATA_CHANNEL_STRING,
+        .data = (uint8_t *)text,
+        .size = strlen(text),
+    };
+    int ret = esp_peer_send_data(openai.peer, &data_frame);
     return ret == ESP_PEER_ERR_NONE ? ESP_OK : ESP_FAIL;
 }

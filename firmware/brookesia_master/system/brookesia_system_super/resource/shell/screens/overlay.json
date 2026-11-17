@@ -332,8 +332,8 @@
                                     "id": "battery_icon",
                                     "placement": {
                                         "mode": "flow",
-                                        "width": "30dp",
-                                        "height": "14dp"
+                                        "width": "40dp",
+                                        "height": "20dp"
                                     },
                                     "children": [
                                         {
@@ -349,8 +349,8 @@
                                                 "mode": "absolute",
                                                 "x": 0,
                                                 "y": 0,
-                                                "width": "26dp",
-                                                "height": "14dp"
+                                                "width": "35dp",
+                                                "height": "20dp"
                                             },
                                             "children": [
                                                 {
@@ -365,8 +365,8 @@
                                                     },
                                                     "placement": {
                                                         "mode": "flow",
-                                                        "width": "18dp",
-                                                        "height": "6dp"
+                                                        "width": "25dp",
+                                                        "height": "10dp"
                                                     }
                                                 }
                                             ],
@@ -389,10 +389,10 @@
                                             },
                                             "placement": {
                                                 "mode": "absolute",
-                                                "x": "26dp",
-                                                "y": "4dp",
-                                                "width": "3dp",
-                                                "height": "6dp"
+                                                "x": "35dp",
+                                                "y": "5dp",
+                                                "width": "4dp",
+                                                "height": "9dp"
                                             }
                                         }
                                     ]

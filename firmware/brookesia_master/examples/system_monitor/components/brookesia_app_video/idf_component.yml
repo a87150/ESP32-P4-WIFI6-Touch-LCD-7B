@@ -17,6 +17,9 @@ dependencies:
 
   # Software H.264 decoder (tinyH264) for MP4 files. The ESP32-P4 only has a
   # hardware H.264 *encoder*, so decoding runs on the CPU (720p ~10 fps).
+  # Keep the 1.3.x series: the HAL adaptor resolves esp_video 2.4.x on this
+  # target, which requires esp_h264 1.3.x. The software decoder API used here
+  # is unchanged between the two series.
   espressif/esp_h264:
-    version: "^1.5.0"
+    version: "1.3.*"
     require: public

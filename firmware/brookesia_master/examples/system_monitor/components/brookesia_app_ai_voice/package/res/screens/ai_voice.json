@@ -1,0 +1,278 @@
+{
+    "type": "viewScreen",
+    "id": "ai_voice",
+    "mountMode": "dynamic",
+    "commonProps": {
+        "scrollable": false
+    },
+    "style": {
+        "bgColor": "#070b14"
+    },
+    "children": [
+        {
+            "type": "container",
+            "id": "page",
+            "commonProps": {
+                "clickable": false,
+                "scrollable": false
+            },
+            "layout": {
+                "type": "flex",
+                "flexFlow": "column",
+                "mainAlign": "start",
+                "crossAlign": "stretch",
+                "gap": "${constant.ai.layout.gap}"
+            },
+            "style": {
+                "padding": "0dp"
+            },
+            "placement": {
+                "mode": "absolute",
+                "x": "${constant.ai.layout.pageX}",
+                "y": "${constant.ai.layout.pageY}",
+                "width": "${constant.ai.layout.pageWidth}",
+                "height": "${constant.ai.layout.pageHeight}"
+            },
+            "children": [
+                {
+                    "type": "container",
+                    "id": "header",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "row",
+                        "mainAlign": "start",
+                        "crossAlign": "center",
+                        "gap": "12dp"
+                    },
+                    "style": {
+                        "padding": "0dp"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "${constant.ai.layout.headerHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "label",
+                            "id": "title",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "AI 语音助手"
+                            },
+                            "style": {
+                                "textColor": "#f4f7fd",
+                                "fontSize": "${constant.ai.font.title}"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "wrap"
+                            }
+                        },
+                        {
+                            "type": "container",
+                            "id": "spacer",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "style": {
+                                "padding": "0dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "match",
+                                "flexGrow": 1
+                            }
+                        },
+                        {
+                            "type": "label",
+                            "id": "status",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "启动中…"
+                            },
+                            "style": {
+                                "textColor": "#8fa3bf",
+                                "fontSize": "${constant.ai.font.status}"
+                            },
+                            "bindings": {
+                                "labelProps.text": "ai_status"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "card",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "column",
+                        "mainAlign": "start",
+                        "crossAlign": "stretch",
+                        "gap": "${constant.ai.layout.cardGap}"
+                    },
+                    "style": {
+                        "bgColor": "#0d1626",
+                        "radius": "${constant.ai.layout.cardRadius}",
+                        "borderWidth": "1dp",
+                        "borderColor": "#1b2740",
+                        "padding": "${constant.ai.layout.cardPadding}"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap",
+                        "flexGrow": 1
+                    },
+                    "children": [
+                        {
+                            "type": "label",
+                            "id": "user_text",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": ""
+                            },
+                            "style": {
+                                "textColor": "#8fa3bf",
+                                "fontSize": "${constant.ai.font.user}"
+                            },
+                            "bindings": {
+                                "labelProps.text": "ai_user_text"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "wrap"
+                            }
+                        },
+                        {
+                            "type": "label",
+                            "id": "agent_text",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "打开即开始对话"
+                            },
+                            "style": {
+                                "textColor": "#f4f7fd",
+                                "fontSize": "${constant.ai.font.agent}"
+                            },
+                            "bindings": {
+                                "labelProps.text": "ai_agent_text"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "wrap"
+                            }
+                        },
+                        {
+                            "type": "container",
+                            "id": "spacer",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "style": {
+                                "padding": "0dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "wrap",
+                                "flexGrow": 1
+                            }
+                        },
+                        {
+                            "type": "label",
+                            "id": "hint",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "说「Hi ESP」唤醒，然后直接说话"
+                            },
+                            "style": {
+                                "textColor": "#6b7a90",
+                                "fontSize": "${constant.ai.font.hint}"
+                            },
+                            "bindings": {
+                                "labelProps.text": "ai_hint"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "id": "settings_btn",
+                    "events": [
+                        {
+                            "type": "clicked",
+                            "action": "ai.settings.open"
+                        }
+                    ],
+                    "style": {
+                        "bgColor": "#1b2740",
+                        "radius": "${constant.ai.layout.buttonRadius}",
+                        "borderWidth": "0dp"
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "mainAlign": "center",
+                        "crossAlign": "center"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "${constant.ai.layout.buttonHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "label",
+                            "id": "text",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "设置"
+                            },
+                            "style": {
+                                "textColor": "#c7d3e6",
+                                "fontSize": "${constant.ai.font.button}"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -969,6 +969,8 @@ bool Base::start_audio_encoder()
 
         BROOKESIA_LOGD("Params: event(%1%)", BROOKESIA_DESCRIBE_TO_STR(afe_event));
 
+        on_afe_event(afe_event);
+
         switch (afe_event) {
         case df::AudioAfeEvent::WakeStart: {
             const bool supports_interrupt =

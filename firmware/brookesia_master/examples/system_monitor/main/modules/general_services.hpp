@@ -21,6 +21,8 @@ public:
     bool init();
 
 private:
+    bool init_audio();
+
     GeneralServices() = default;
     ~GeneralServices() = default;
     GeneralServices(const GeneralServices &) = delete;

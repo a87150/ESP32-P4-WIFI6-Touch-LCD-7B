@@ -1,0 +1,559 @@
+{
+    "type": "viewScreen",
+    "id": "ai_settings",
+    "mountMode": "dynamic",
+    "commonProps": {
+        "scrollable": false
+    },
+    "style": {
+        "bgColor": "#070b14"
+    },
+    "children": [
+        {
+            "type": "container",
+            "id": "page",
+            "commonProps": {
+                "clickable": false,
+                "scrollable": false
+            },
+            "layout": {
+                "type": "flex",
+                "flexFlow": "column",
+                "mainAlign": "start",
+                "crossAlign": "stretch",
+                "gap": "${constant.ai.layout.gap}"
+            },
+            "style": {
+                "padding": "0dp"
+            },
+            "placement": {
+                "mode": "absolute",
+                "x": "${constant.ai.layout.pageX}",
+                "y": "${constant.ai.layout.pageY}",
+                "width": "${constant.ai.layout.pageWidth}",
+                "height": "${constant.ai.layout.pageHeight}"
+            },
+            "children": [
+                {
+                    "type": "container",
+                    "id": "header",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "row",
+                        "mainAlign": "start",
+                        "crossAlign": "center",
+                        "gap": "12dp"
+                    },
+                    "style": {
+                        "padding": "0dp"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "${constant.ai.layout.headerHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "button",
+                            "id": "back",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.settings.close"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#1b2740",
+                                "radius": "12dp",
+                                "borderWidth": "0dp"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "mainAlign": "center",
+                                "crossAlign": "center"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "${constant.ai.layout.backWidth}",
+                                "height": "44dp"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "text",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "返回"
+                                    },
+                                    "style": {
+                                        "textColor": "#c7d3e6",
+                                        "fontSize": "${constant.ai.font.status}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "type": "label",
+                            "id": "title",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "AI 设置"
+                            },
+                            "style": {
+                                "textColor": "#f4f7fd",
+                                "fontSize": "${constant.ai.font.title}"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "card",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "column",
+                        "mainAlign": "start",
+                        "crossAlign": "stretch",
+                        "gap": "14dp"
+                    },
+                    "style": {
+                        "bgColor": "#0d1626",
+                        "radius": "${constant.ai.layout.cardRadius}",
+                        "borderWidth": "1dp",
+                        "borderColor": "#1b2740",
+                        "padding": "${constant.ai.layout.cardPadding}"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap"
+                    },
+                    "children": [
+                        {
+                            "type": "button",
+                            "id": "model",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.edit.model"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "模型"
+                                    },
+                                    "style": {
+                                        "textColor": "#8fa3bf",
+                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#f4f7fd",
+                                                "fontSize": "${constant.ai.font.rowValue}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "ai_model_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "api_key",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.edit.api_key"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "API Key"
+                                    },
+                                    "style": {
+                                        "textColor": "#8fa3bf",
+                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#f4f7fd",
+                                                "fontSize": "${constant.ai.font.rowValue}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "ai_api_key_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "base_url",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.edit.base_url"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "API 地址"
+                                    },
+                                    "style": {
+                                        "textColor": "#8fa3bf",
+                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#f4f7fd",
+                                                "fontSize": "${constant.ai.font.rowValue}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "ai_base_url_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "voice",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.edit.voice"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "语音"
+                                    },
+                                    "style": {
+                                        "textColor": "#8fa3bf",
+                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#f4f7fd",
+                                                "fontSize": "${constant.ai.font.rowValue}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "ai_voice_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "label",
+                    "id": "hint",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "labelProps": {
+                        "text": "点击任意一项编辑，修改后自动保存"
+                    },
+                    "style": {
+                        "textColor": "#6b7a90",
+                        "fontSize": "${constant.ai.font.hint}"
+                    },
+                    "bindings": {
+                        "labelProps.text": "ai_settings_hint"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap"
+                    }
+                }
+            ]
+        }
+    ]
+}

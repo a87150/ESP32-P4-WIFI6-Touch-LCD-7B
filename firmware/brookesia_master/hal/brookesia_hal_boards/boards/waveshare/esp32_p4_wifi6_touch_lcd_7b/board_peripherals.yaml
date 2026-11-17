@@ -57,6 +57,19 @@ peripherals:
       adjustable: 1
       owned_by_hw: 0
 
+  # Battery voltage divider on the board: BAT -> R92 200K / R93 100K -> GPIO20.
+  # GPIO20 is ADC1 channel 4 on ESP32-P4.
+  - name: adc_battery_voltage
+    type: adc
+    role: oneshot
+    config:
+      unit_id: ADC_UNIT_1
+      channel_id: 4
+      atten: ADC_ATTEN_DB_12
+      bit_width: ADC_BITWIDTH_DEFAULT
+      clk_src: ADC_RTC_CLK_SRC_DEFAULT
+      ulp_mode: ADC_ULP_MODE_DISABLE
+
   # DSI Configuration
   - name: dsi_display
     type: dsi

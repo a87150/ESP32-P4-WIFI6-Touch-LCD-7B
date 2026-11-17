@@ -7,6 +7,7 @@
 
 #include <expected>
 
+#include "brookesia/lib_utils/signal.hpp"
 #include "brookesia/service_helper/media/audio.hpp"
 #include "brookesia/service_helper/agent/openai.hpp"
 #include "brookesia/agent_manager/base.hpp"
@@ -35,6 +36,14 @@ public:
         .operation_timeout = {
             .start = 10000,
         },
+        // The OpenAI realtime session is driven by the app through manual
+        // listening. Surface speech/listening state and the assistant
+        // transcript so the UI can render the conversation.
+        .support_general_events = {
+            service::helper::AgentManager::AgentGeneralEvent::SpeakingStatusChanged,
+            service::helper::AgentManager::AgentGeneralEvent::ListeningStatusChanged,
+            service::helper::AgentManager::AgentGeneralEvent::AgentSpeakingTextGot,
+        },
     };
     /**
      * @brief Default audio pipeline configuration used by the OpenAI agent.
@@ -53,9 +62,12 @@ public:
                 .bitrate = 24000,
             },
             .fetch_data_size = 2048,
+            // Gate the microphone with the on-board AFE wake-word engine so the
+            // realtime session only streams audio after the wake word is heard.
+            // The wake-word model is loaded from the "model" partition.
             .enable_afe = true,
             .afe_wake_start_timeout_ms = 30000,
-            .afe_wake_end_timeout_ms = 10000,
+            .afe_wake_end_timeout_ms = 30000,
         },
         .decoder = {
             .type = service::helper::Audio::CodecFormat::OPUS,
@@ -143,6 +155,7 @@ private:
     bool on_audio_event(int event, uint8_t *data);
 
     OpenaiInfo data_info_{};
+    lib_utils::connection datachannel_connection_;
 
     bool is_openai_initialized_ = false;
     bool is_openai_started_ = false;

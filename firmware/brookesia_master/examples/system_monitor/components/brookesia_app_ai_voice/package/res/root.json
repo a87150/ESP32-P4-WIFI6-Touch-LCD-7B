@@ -1,0 +1,11 @@
+{
+    "version": "0.1.0",
+    "assets": [
+        "constants/default.json",
+        "images/index.json",
+        "screens/ai_voice.json",
+        "screens/ai_settings.json",
+        "flows/ai_voice_flow.json"
+    ],
+    "variants": []
+}

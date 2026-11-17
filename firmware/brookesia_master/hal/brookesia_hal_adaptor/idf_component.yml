@@ -57,12 +57,16 @@ dependencies:
 
   # Keep av_processor's transitive video dependency on the validated release series,
   # including audio-only boards where the HAL camera is disabled.
+  # NOTE: audio-only builds (AUDIO_ENABLE_PROCESSOR_IMPL) intentionally do NOT
+  # pull esp_video. Its prebuilt esp_ipa ISP library contains RISC-V Zbb
+  # instructions (e.g. `sext.b`) that the ESP32-P4 rev < 3.0 core traps as
+  # illegal, which would crash at boot. esp_video is only needed when a video
+  # camera/encoder/decoder implementation is enabled.
   espressif/esp_video:
     version: "2.4.*"
     rules:
       - if: "target in [esp32p4, esp32s3, esp32c3, esp32c5, esp32c6, esp32c61, esp32s31]"
     matches:
-      - if: $CONFIG{BROOKESIA_HAL_ADAPTOR_ENABLE_AUDIO_DEVICE} == True && $CONFIG{BROOKESIA_HAL_ADAPTOR_AUDIO_ENABLE_PROCESSOR_IMPL} == True
       - if: $CONFIG{BROOKESIA_HAL_ADAPTOR_ENABLE_VIDEO_DEVICE} == True && $CONFIG{BROOKESIA_HAL_ADAPTOR_VIDEO_ENABLE_CAMERA_IMPL} == True
       - if: $CONFIG{BROOKESIA_HAL_ADAPTOR_ENABLE_VIDEO_DEVICE} == True && $CONFIG{BROOKESIA_HAL_ADAPTOR_VIDEO_ENABLE_ENCODER_IMPL} == True
       - if: $CONFIG{BROOKESIA_HAL_ADAPTOR_ENABLE_VIDEO_DEVICE} == True && $CONFIG{BROOKESIA_HAL_ADAPTOR_VIDEO_ENABLE_DECODER_IMPL} == True

@@ -1,0 +1,362 @@
+/*
+ * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "deepseek_client.hpp"
+
+#include <cstring>
+#include <string>
+
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+
+#include "brookesia/agent_device_tools/tools.hpp"
+
+namespace esp_brookesia::agent::deepseek {
+namespace {
+
+constexpr const char *TAG = "DEEPSEEK_CLIENT";
+constexpr const char *DEFAULT_BASE_URL = "https://api.deepseek.com";
+constexpr int HTTP_TIMEOUT_MS = 30000;
+constexpr size_t HTTP_BUFFER_SIZE = 4096;
+constexpr int MAX_TOOL_ROUNDS = 3;
+constexpr size_t MAX_HISTORY_MESSAGES = 8;
+
+constexpr const char *SYSTEM_PROMPT =
+    "你是运行在 ESP32-P4 触屏设备上的语音助手。"
+    "请用简短、自然、口语化的中文回答，不要使用 Markdown、列表、代码块或表情符号。"
+    "当用户要求打开应用、调节音量或调节屏幕亮度时，必须调用相应的工具，不要只描述操作。"
+    "工具执行成功后，用一句话确认结果。";
+
+std::string normalize_base(const std::string &base)
+{
+    std::string result = base.empty() ? DEFAULT_BASE_URL : base;
+    while (!result.empty() && result.back() == '/') {
+        result.pop_back();
+    }
+    return result;
+}
+
+std::string v1_url(const std::string &base, const char *path)
+{
+    const std::string normalized = normalize_base(base);
+    if (normalized.size() >= 3 && normalized.compare(normalized.size() - 3, 3, "/v1") == 0) {
+        return normalized + path;
+    }
+    return normalized + "/v1" + path;
+}
+
+void write_le16(uint8_t *out, uint16_t value)
+{
+    out[0] = static_cast<uint8_t>(value & 0xff);
+    out[1] = static_cast<uint8_t>((value >> 8) & 0xff);
+}
+
+void write_le32(uint8_t *out, uint32_t value)
+{
+    out[0] = static_cast<uint8_t>(value & 0xff);
+    out[1] = static_cast<uint8_t>((value >> 8) & 0xff);
+    out[2] = static_cast<uint8_t>((value >> 16) & 0xff);
+    out[3] = static_cast<uint8_t>((value >> 24) & 0xff);
+}
+
+void write_wav_header(uint8_t *out, uint32_t data_size)
+{
+    memcpy(out, "RIFF", 4);
+    write_le32(out + 4, 36 + data_size);
+    memcpy(out + 8, "WAVE", 4);
+    memcpy(out + 12, "fmt ", 4);
+    write_le32(out + 16, 16);
+    write_le16(out + 20, 1);
+    write_le16(out + 22, 1);
+    write_le32(out + 24, 16000);
+    write_le32(out + 28, 16000 * 2);
+    write_le16(out + 32, 2);
+    write_le16(out + 34, 16);
+    memcpy(out + 36, "data", 4);
+    write_le32(out + 40, data_size);
+}
+
+esp_err_t http_event_handler(esp_http_client_event_t *evt)
+{
+    auto *response = static_cast<std::string *>(evt->user_data);
+    if ((evt->event_id == HTTP_EVENT_ON_DATA) && (response != nullptr) && (evt->data != nullptr) &&
+            (evt->data_len > 0)) {
+        response->append(static_cast<const char *>(evt->data), static_cast<size_t>(evt->data_len));
+    }
+    return ESP_OK;
+}
+
+bool http_post(
+    const std::string &url, const std::string &api_key, const std::string &content_type,
+    const void *body, size_t body_size, std::string &response, std::string &error
+)
+{
+    response.clear();
+
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.event_handler = http_event_handler;
+    config.user_data = &response;
+    config.timeout_ms = HTTP_TIMEOUT_MS;
+    config.buffer_size = HTTP_BUFFER_SIZE;
+    config.buffer_size_tx = HTTP_BUFFER_SIZE;
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (client == nullptr) {
+        error = "failed to init http client";
+        return false;
+    }
+
+    esp_http_client_set_method(client, HTTP_METHOD_POST);
+    const std::string auth = "Bearer " + api_key;
+    esp_http_client_set_header(client, "Authorization", auth.c_str());
+    esp_http_client_set_header(client, "Content-Type", content_type.c_str());
+    esp_http_client_set_post_field(client, static_cast<const char *>(body), static_cast<int>(body_size));
+
+    const esp_err_t err = esp_http_client_perform(client);
+    const int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (err != ESP_OK) {
+        error = std::string("http request failed: ") + esp_err_to_name(err);
+        return false;
+    }
+    if ((status < 200) || (status >= 300)) {
+        error = "http status " + std::to_string(status);
+        if (!response.empty()) {
+            error += ": " + response.substr(0, 256);
+        }
+        return false;
+    }
+    return true;
+}
+
+void add_text_message(cJSON *messages, const char *role, const char *content)
+{
+    cJSON *message = cJSON_CreateObject();
+    if (message == nullptr) {
+        return;
+    }
+    cJSON_AddStringToObject(message, "role", role);
+    cJSON_AddStringToObject(message, "content", content);
+    cJSON_AddItemToArray(messages, message);
+}
+
+std::string get_string(const cJSON *object, const char *key)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    if (!cJSON_IsString(item) || (item->valuestring == nullptr)) {
+        return {};
+    }
+    return item->valuestring;
+}
+
+} // namespace
+
+Client::Client(std::string base_url, std::string api_key, std::string model)
+    : base_url_(std::move(base_url))
+    , api_key_(std::move(api_key))
+    , model_(std::move(model))
+{
+}
+
+std::string Client::asr_url() const
+{
+    return v1_url(base_url_, "/tools/asr");
+}
+
+std::string Client::chat_url() const
+{
+    return v1_url(base_url_, "/chat/completions");
+}
+
+void Client::clear_history()
+{
+    history_.clear();
+}
+
+bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, std::string &error)
+{
+    text.clear();
+    if ((pcm == nullptr) || (pcm_size == 0)) {
+        error = "empty audio";
+        return false;
+    }
+
+    const std::string boundary = "----ESPDeepSeekBoundary7MA4YWxkTrZu0gW";
+    const std::string prefix =
+        "--" + boundary + "\r\n"
+        "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
+        "Content-Type: audio/wav\r\n"
+        "\r\n";
+    const std::string suffix = "\r\n--" + boundary + "--\r\n";
+    const size_t wav_size = 44 + pcm_size;
+    const size_t body_size = prefix.size() + wav_size + suffix.size();
+
+    auto *body = static_cast<uint8_t *>(
+                     heap_caps_malloc(body_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                 );
+    if (body == nullptr) {
+        error = "out of memory for ASR body";
+        return false;
+    }
+
+    memcpy(body, prefix.data(), prefix.size());
+    uint8_t *wav = body + prefix.size();
+    write_wav_header(wav, static_cast<uint32_t>(pcm_size));
+    memcpy(wav + 44, pcm, pcm_size);
+    memcpy(wav + wav_size, suffix.data(), suffix.size());
+
+    std::string response;
+    const bool ok = http_post(
+                        asr_url(), api_key_, "multipart/form-data; boundary=" + boundary,
+                        body, body_size, response, error
+                    );
+    heap_caps_free(body);
+    if (!ok) {
+        return false;
+    }
+
+    cJSON *root = cJSON_Parse(response.c_str());
+    if (root == nullptr) {
+        error = "invalid ASR response";
+        return false;
+    }
+    text = get_string(root, "text");
+    cJSON_Delete(root);
+    if (text.empty()) {
+        error = "ASR response has no text";
+        return false;
+    }
+    return true;
+}
+
+bool Client::chat(const std::string &user_text, std::string &reply, std::string &error)
+{
+    reply.clear();
+    if (user_text.empty()) {
+        error = "empty transcript";
+        return false;
+    }
+
+    cJSON *messages = cJSON_CreateArray();
+    if (messages == nullptr) {
+        error = "out of memory for messages";
+        return false;
+    }
+    add_text_message(messages, "system", SYSTEM_PROMPT);
+    for (const auto &turn : history_) {
+        add_text_message(messages, turn.role.c_str(), turn.content.c_str());
+    }
+    add_text_message(messages, "user", user_text.c_str());
+
+    const std::string schema = device_tools_schema_json();
+    cJSON *tools = cJSON_Parse(schema.c_str());
+    bool ok = false;
+
+    for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        cJSON *request = cJSON_CreateObject();
+        if (request == nullptr) {
+            error = "out of memory for chat request";
+            break;
+        }
+        cJSON_AddStringToObject(request, "model", model_.c_str());
+        cJSON_AddItemToObject(request, "messages", cJSON_Duplicate(messages, 1));
+        if (tools != nullptr) {
+            cJSON_AddItemToObject(request, "tools", cJSON_Duplicate(tools, 1));
+        }
+        cJSON_AddStringToObject(request, "tool_choice", "auto");
+        cJSON_AddBoolToObject(request, "stream", false);
+
+        char *body = cJSON_PrintUnformatted(request);
+        cJSON_Delete(request);
+        if (body == nullptr) {
+            error = "failed to encode chat request";
+            break;
+        }
+
+        std::string response;
+        const bool request_ok = http_post(
+                                    chat_url(), api_key_, "application/json", body, strlen(body), response, error
+                                );
+        cJSON_free(body);
+        if (!request_ok) {
+            break;
+        }
+
+        cJSON *root = cJSON_Parse(response.c_str());
+        if (root == nullptr) {
+            error = "invalid chat response";
+            break;
+        }
+        const cJSON *choices = cJSON_GetObjectItemCaseSensitive(root, "choices");
+        const cJSON *choice = cJSON_GetArrayItem(choices, 0);
+        const cJSON *message = cJSON_GetObjectItemCaseSensitive(choice, "message");
+        if (!cJSON_IsObject(message)) {
+            error = "chat response has no message";
+            cJSON_Delete(root);
+            break;
+        }
+
+        const cJSON *tool_calls = cJSON_GetObjectItemCaseSensitive(message, "tool_calls");
+        if (cJSON_IsArray(tool_calls) && (cJSON_GetArraySize(tool_calls) > 0)) {
+            cJSON_AddItemToArray(messages, cJSON_Duplicate(message, 1));
+
+            for (int i = 0; i < cJSON_GetArraySize(tool_calls); i++) {
+                const cJSON *call = cJSON_GetArrayItem(tool_calls, i);
+                const cJSON *function = cJSON_GetObjectItemCaseSensitive(call, "function");
+                const std::string name = get_string(function, "name");
+                const std::string arguments = get_string(function, "arguments");
+                const std::string call_id = get_string(call, "id");
+                const std::string output = device_tools_execute(
+                                               name.c_str(), arguments.empty() ? "{}" : arguments.c_str()
+                                           );
+
+                cJSON *tool_message = cJSON_CreateObject();
+                if (tool_message != nullptr) {
+                    cJSON_AddStringToObject(tool_message, "role", "tool");
+                    cJSON_AddStringToObject(tool_message, "tool_call_id", call_id.c_str());
+                    cJSON_AddStringToObject(tool_message, "content", output.c_str());
+                    cJSON_AddItemToArray(messages, tool_message);
+                }
+            }
+            cJSON_Delete(root);
+            continue;
+        }
+
+        reply = get_string(message, "content");
+        if (reply.empty()) {
+            error = "chat response has no content";
+        } else {
+            ok = true;
+        }
+        cJSON_Delete(root);
+        break;
+    }
+
+    if (tools != nullptr) {
+        cJSON_Delete(tools);
+    }
+    cJSON_Delete(messages);
+
+    if (!ok) {
+        return false;
+    }
+
+    history_.push_back({ "user", user_text });
+    history_.push_back({ "assistant", reply });
+    if (history_.size() > MAX_HISTORY_MESSAGES) {
+        history_.erase(history_.begin(), history_.begin() + (history_.size() - MAX_HISTORY_MESSAGES));
+    }
+    return true;
+}
+
+} // namespace esp_brookesia::agent::deepseek

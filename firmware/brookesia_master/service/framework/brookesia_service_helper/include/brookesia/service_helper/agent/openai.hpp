@@ -23,9 +23,10 @@ public:
      * @brief Runtime configuration for the OpenAI agent backend.
      */
     struct Info {
-        std::string model;   ///< Model identifier used for requests.
-        std::string api_key; ///< API key used for authentication.
-        std::string voice;   ///< Voice identifier used for requests. Default is "alloy".
+        std::string model;    ///< Model identifier used for requests.
+        std::string api_key;  ///< API key used for authentication.
+        std::string base_url; ///< Optional API base URL (empty means api.openai.com).
+        std::string voice;    ///< Voice identifier used for requests. Default is "alloy".
     };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -83,7 +84,7 @@ public:
 /////////////////////////// The following are the describe macros //////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 BROOKESIA_DESCRIBE_STRUCT(
-    Openai::Info, (), (model, api_key, voice)
+    Openai::Info, (), (model, api_key, base_url, voice)
 );
 BROOKESIA_DESCRIBE_ENUM(Openai::FunctionId, Max);
 BROOKESIA_DESCRIBE_ENUM(Openai::EventId, Max);

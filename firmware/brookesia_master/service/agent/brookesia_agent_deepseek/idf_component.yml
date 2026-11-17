@@ -1,0 +1,21 @@
+version: "0.8.0"
+description: ESP-Brookesia DeepSeek turn-based voice agent with local esp-tts playback.
+url: https://github.com/espressif/esp-brookesia
+repository: https://github.com/espressif/esp-brookesia.git
+issues: https://github.com/espressif/esp-brookesia/issues
+dependencies:
+  espressif/cjson:
+    version: "^1.7.19"
+    require: private
+    rules:
+      - if: "idf_version >=6.0"
+
+  espressif/brookesia_agent_manager:
+    version: "0.8.*"
+    override_path: ../brookesia_agent_manager
+    require: public
+
+  espressif/brookesia_agent_device_tools:
+    version: "0.8.*"
+    override_path: ../brookesia_agent_device_tools
+    require: private

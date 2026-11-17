@@ -37,8 +37,32 @@
 
 static const char *TAG = "HTTPS_CLIENT";
 
-#define OPENAI_REALTIME_CALLS_URL "https://api.openai.com/v1/realtime/calls"
+#define OPENAI_DEFAULT_BASE_URL     "https://api.openai.com"
+#define OPENAI_REALTIME_CALLS_PATH  "/v1/realtime/calls"
 #define MULTIPART_BOUNDARY          "----ESPOpenAIBoundary7MA4YWxkTrZu0gW"
+
+/**
+ * Resolve the Realtime calls endpoint from a user supplied base URL.
+ *
+ * Accepts a bare host ("https://api.openai.com"), a versioned base
+ * ("https://host/v1"), or a complete endpoint (".../v1/realtime/calls").
+ */
+static void build_realtime_url(const char *base_url, char *out, size_t out_size)
+{
+    const char *base = (base_url != NULL && base_url[0] != '\0') ? base_url : OPENAI_DEFAULT_BASE_URL;
+    size_t len = strlen(base);
+    while (len > 0 && base[len - 1] == '/') {
+        len--;
+    }
+
+    if (strstr(base, "/realtime/") != NULL) {
+        snprintf(out, out_size, "%.*s", (int)len, base);
+    } else if (len >= 3 && strncmp(base + len - 3, "/v1", 3) == 0) {
+        snprintf(out, out_size, "%.*s/realtime/calls", (int)len, base);
+    } else {
+        snprintf(out, out_size, "%.*s%s", (int)len, base, OPENAI_REALTIME_CALLS_PATH);
+    }
+}
 
 static char *build_realtime_multipart_body(const char *sdp, const char *session_json, size_t *out_len)
 {
@@ -178,7 +202,9 @@ int https_post(const char *url, const char *api_key, char *data, char *body)
     return https_send_request(url, api_key, "POST", data, body);
 }
 
-int https_post_realtime_call(const char *api_key, const char *sdp, const char *session_json, char *body)
+int https_post_realtime_call(
+    const char *base_url, const char *api_key, const char *sdp, const char *session_json, char *body
+)
 {
     if (api_key == NULL || sdp == NULL || session_json == NULL || body == NULL) {
         return -1;
@@ -191,8 +217,12 @@ int https_post_realtime_call(const char *api_key, const char *sdp, const char *s
         return -1;
     }
 
+    char url[256];
+    build_realtime_url(base_url, url, sizeof(url));
+    ESP_LOGI(TAG, "Realtime endpoint: %s", url);
+
     esp_http_client_config_t config = {
-        .url = OPENAI_REALTIME_CALLS_URL,
+        .url = url,
         .event_handler = _http_event_handler,
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
         .crt_bundle_attach = esp_crt_bundle_attach,
