@@ -1,9 +1,26 @@
 #!/usr/bin/env python3
-"""PC system monitor agent for the ESP32-P4 "System Monitor" app.
+"""PC agent for the ESP32-P4 "System Monitor" and "AI Voice" apps.
 
-Sends a JSON snapshot over UDP once per second. The board must be connected to
-the same LAN (Wi-Fi via Settings > Wi-Fi) and the System Monitor app must be
-open (it binds UDP port 9999).
+One process serves both apps over HTTP, so the board only needs the PC's
+address (for example ``http://192.168.1.10:8787``):
+
+* ``GET  /monitor``             - live PC health snapshot (JSON)
+* ``POST /v1/chat/completions`` - DeepSeek chat proxy; the real API key stays here
+* ``POST /v1/tools/asr``        - speech recognition (local Whisper or DeepSeek)
+* ``GET  /``                    - status page with the exact URL to type on the board
+
+The old UDP broadcast is still enabled by default for the current System
+Monitor firmware. Once the board's System Monitor has the shared PC address it
+polls ``/monitor`` instead.
+
+DeepSeek key (pick one):
+    set DEEPSEEK_API_KEY=sk-...
+    python pc_monitor_agent.py --api-key sk-...
+    echo sk-... > deepseek_key.txt        (next to this script, git-ignored)
+
+Local ASR (optional, no cloud key needed for recognition):
+    pip install faster-whisper
+    python pc_monitor_agent.py --asr local --asr-model small
 
 CPU/GPU temperatures come from LibreHardwareMonitor when it is running:
 
@@ -31,14 +48,21 @@ and the board shows "N/A" on the GPU gauge.
 from __future__ import annotations
 
 import argparse
+import html
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 try:
     import psutil
@@ -47,6 +71,9 @@ except ImportError:  # pragma: no cover - friendly hint for end users
 
 
 LHM_DEFAULT_URL = "http://127.0.0.1:8085/data.json"
+DEFAULT_HTTP_PORT = 8787
+DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
+MAX_REQUEST_BYTES = 32 * 1024 * 1024
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
 # ordered from "most representative" to "nice fallback".
@@ -394,79 +421,452 @@ def format_temp(value: float | None) -> str:
     return "  --" if value is None else f"{value:5.1f}"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="ESP32-P4 system monitor UDP agent")
-    parser.add_argument(
-        "--host",
-        default="255.255.255.255",
-        help="board IP, directed broadcast (e.g. 192.168.1.255) or 255.255.255.255",
+def local_ipv4_addresses() -> list[str]:
+    """Best-effort LAN addresses to print for the board's settings screen."""
+    addresses: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addresses.add(str(info[4][0]))
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))
+            addresses.add(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    return sorted(
+        address for address in addresses
+        if address and not address.startswith("127.") and address != "0.0.0.0"
     )
-    parser.add_argument("--port", type=int, default=9999)
-    parser.add_argument("--interval", type=float, default=1.0)
-    parser.add_argument(
-        "--disk",
-        default="C:\\" if sys.platform.startswith("win") else "/",
-        help="fallback filesystem when no fixed volumes are reported",
+
+
+def resolve_api_key(args: argparse.Namespace) -> str:
+    if args.api_key:
+        return str(args.api_key).strip()
+    env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    key_file = Path(args.api_key_file) if args.api_key_file else Path(__file__).resolve().with_name(
+        "deepseek_key.txt"
     )
-    parser.add_argument(
-        "--lhm-url",
-        default=LHM_DEFAULT_URL,
-        help="LibreHardwareMonitor data.json URL (empty string disables it)",
-    )
-    parser.add_argument(
-        "--check-temps",
-        action="store_true",
-        help="print the detected CPU/GPU temperatures and exit",
-    )
-    args = parser.parse_args()
+    try:
+        if key_file.is_file():
+            return key_file.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(f"warning: cannot read API key file {key_file}: {exc}")
+    return ""
 
-    lhm = LibreHardwareMonitorReader(args.lhm_url, min_interval=max(args.interval * 1.5, 1.0))
-    wmi_thermal = WmiThermalReader()
 
-    if args.check_temps:
-        cpu_temp, gpu_temp = lhm.read()
-        if cpu_temp is None:
-            cpu_temp = read_psutil_temperature()
-        if cpu_temp is None:
-            cpu_temp = wmi_thermal.read()
-        if gpu_temp is None:
-            gpu_temp = read_gpu_temp()
-        cpu_text = f"{cpu_temp:.1f} C" if cpu_temp is not None else "unavailable"
-        gpu_text = f"{gpu_temp:.1f} C" if gpu_temp is not None else "unavailable"
-        print(f"CPU temperature: {cpu_text}")
-        print(f"GPU temperature: {gpu_text}")
-        if wmi_thermal.last_error:
-            print(f"thermal zone error: {wmi_thermal.last_error}")
-        return
+def join_upstream(base_url: str, path: str) -> str:
+    """Join a device path (/v1/...) with the configured upstream base URL."""
+    base = base_url.rstrip("/")
+    if base.endswith("/v1") and path.startswith("/v1/"):
+        path = path[3:]
+    return base + path
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    target = (args.host, args.port)
 
-    last_net = psutil.net_io_counters()
-    last_time = time.monotonic()
-    last_disk_io = psutil.disk_io_counters()
-    psutil.cpu_percent(interval=None)
+def extract_wav(body: bytes) -> bytes | None:
+    """Pull the canonical 44-byte-header WAV out of a multipart/raw request."""
+    start = body.find(b"RIFF")
+    if start < 0 or len(body) < start + 44:
+        return None
+    if body[start + 8:start + 12] != b"WAVE":
+        return None
+    data_size = int.from_bytes(body[start + 40:start + 44], "little")
+    if data_size <= 0:
+        return None
+    end = start + 44 + data_size
+    if end > len(body):
+        return None
+    return body[start:end]
 
-    print(f"sending to {args.host}:{args.port} every {args.interval:.1f}s (Ctrl+C to stop)")
-    print(f"temperatures: LibreHardwareMonitor at {args.lhm_url or '(disabled)'}")
-    if wmi_thermal.available:
-        probe = wmi_thermal.read()
-        if probe is not None:
-            print(f"temperatures: ACPI thermal zone probe -> {probe:.1f} C")
-        else:
-            print("temperatures: ACPI thermal zone probe -> unavailable (CPU temperature stays '--')")
 
-    while True:
-        time.sleep(args.interval)
+class LocalASR:
+    """Optional faster-whisper backend. Falls back to the DeepSeek ASR proxy."""
 
+    def __init__(self, model_name: str, device: str, compute_type: str, language: str):
+        self.model_name = model_name
+        self.device = device
+        self.compute_type = compute_type
+        self.language = language
+        self.model = None
+        self.ready = False
+        self.lock = threading.Lock()
+        self._import_error: str | None = None
+        self._checked = False
+        self._warned = False
+
+    def available(self) -> bool:
+        if not self._checked:
+            self._checked = True
+            try:
+                import faster_whisper  # noqa: F401
+            except Exception as exc:  # ImportError or a broken native dependency
+                self._import_error = str(exc)
+        if not self.available_cached():
+            if not self._warned:
+                self._warned = True
+                print(
+                    "Local ASR unavailable: install it with `pip install faster-whisper` "
+                    f"({self._import_error})"
+                )
+            return False
+        return True
+
+    def available_cached(self) -> bool:
+        return self._import_error is None
+
+    def preload_async(self) -> None:
+        if not self.available():
+            return
+        threading.Thread(target=self._preload, name="pc-agent-asr", daemon=True).start()
+
+    def _preload(self) -> None:
+        try:
+            with self.lock:
+                self._ensure_model()
+            self.ready = True
+            print(f"Local ASR ready: {self.model_name} ({self.device}, {self.compute_type})")
+        except Exception as exc:
+            print(f"Local ASR preload failed: {exc}")
+
+    def _ensure_model(self):
+        if self.model is not None:
+            return self.model
+        from faster_whisper import WhisperModel
+
+        try:
+            self.model = WhisperModel(
+                self.model_name, device=self.device, compute_type=self.compute_type
+            )
+        except Exception:
+            # A CUDA machine without the right cuDNN can fail at load time.
+            # CPU int8 always exists and is fast enough for short commands.
+            if self.device != "cpu" or self.compute_type != "int8":
+                self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
+            else:
+                raise
+        return self.model
+
+    def transcribe(self, wav_bytes: bytes) -> str:
+        # One device sends one utterance at a time. Serializing also protects
+        # the model while the preload thread is still loading it.
+        with self.lock:
+            model = self._ensure_model()
+            self.ready = True
+            # faster-whisper accepts a path or a file-like object. A temporary
+            # file is the most portable across versions and ffmpeg builds.
+            temp_path = ""
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp:
+                temp.write(wav_bytes)
+                temp_path = temp.name
+            try:
+                segments, _info = model.transcribe(
+                    temp_path,
+                    language=self.language,
+                    vad_filter=True,
+                    beam_size=5,
+                    condition_on_previous_text=False,
+                )
+                return "".join(segment.text for segment in segments).strip()
+            finally:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+
+    def describe(self) -> str:
+        if not self.available():
+            return "deepseek (local unavailable)"
+        return f"local {self.model_name}" + ("" if self.ready else " (warming up)")
+
+
+class AgentConfig:
+    def __init__(self, args: argparse.Namespace, api_key: str, local_asr: LocalASR):
+        self.base_url = args.base_url.rstrip("/") or DEFAULT_DEEPSEEK_BASE
+        self.api_key = api_key
+        self.token = args.token.strip()
+        self.asr_mode = args.asr
+        self.local_asr = local_asr
+        self.upstream_timeout = args.upstream_timeout
+        self.http_port = args.http_port
+
+
+class AgentHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    sampler: "Sampler"
+    config: AgentConfig
+
+    def handle_error(self, request, client_address):
+        # The ESP32 and PowerShell both close keep-alive sockets abruptly; that
+        # must not print a traceback every second.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
+class AgentRequestHandler(BaseHTTPRequestHandler):
+    server_version = "ESP32P4PCAgent/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:
+        # Keep the console readable; the sampler already prints a status line.
+        pass
+
+    @property
+    def config(self) -> AgentConfig:
+        return self.server.config  # type: ignore[attr-defined]
+
+    @property
+    def sampler(self) -> "Sampler":
+        return self.server.sampler  # type: ignore[attr-defined]
+
+    def _send_bytes(
+        self, status: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send_json(self, status: int, payload: dict, extra_headers: dict[str, str] | None = None) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, body, "application/json; charset=utf-8", extra_headers)
+
+    def _read_body(self) -> bytes | None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send_json(400, {"error": {"message": "invalid Content-Length"}})
+            return None
+        if length <= 0:
+            self._send_json(400, {"error": {"message": "empty request body"}})
+            return None
+        if length > MAX_REQUEST_BYTES:
+            self._send_json(413, {"error": {"message": "request body too large"}})
+            return None
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self._send_json(400, {"error": {"message": "truncated request body"}})
+            return None
+        return body
+
+    def _authorized(self) -> bool:
+        if not self.config.token:
+            return True
+        expected = f"Bearer {self.config.token}"
+        actual = self.headers.get("Authorization", "")
+        return actual == expected
+
+    def _status_payload(self) -> dict:
+        snapshot, sampled_at, age = self.sampler.status()
+        return {
+            "ok": True,
+            "monitor_ready": snapshot is not None,
+            "monitor_age_s": round(age, 2) if sampled_at else None,
+            "deepseek_key": bool(self.config.api_key),
+            "token_required": bool(self.config.token),
+            "asr": self.config.local_asr.describe() if self.config.asr_mode != "deepseek"
+            else "deepseek",
+            "http_port": self.config.http_port,
+            "base_url": self.config.base_url,
+        }
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._send_status_page()
+            return
+        if path in ("/health", "/status"):
+            self._send_json(200, self._status_payload())
+            return
+        if path in ("/monitor", "/v1/monitor"):
+            snapshot, _sampled_at, _age = self.sampler.status()
+            if snapshot is None:
+                self._send_json(503, {"error": {"message": "monitor sampler warming up"}})
+            else:
+                self._send_json(200, snapshot)
+            return
+        self._send_json(404, {"error": {"message": f"unknown path {path}"}})
+
+    def do_POST(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not self._authorized():
+            self._send_json(401, {"error": {"message": "invalid relay token"}})
+            return
+        body = self._read_body()
+        if body is None:
+            return
+        if path == "/v1/tools/asr":
+            self._handle_asr(path, body)
+            return
+        if path.startswith("/v1/"):
+            self._handle_proxy(path, body)
+            return
+        self._send_json(404, {"error": {"message": f"unknown path {path}"}})
+
+    def _handle_asr(self, path: str, body: bytes) -> None:
+        mode = self.config.asr_mode
+        local = self.config.local_asr
+        if mode in ("auto", "local") and local.available():
+            # In auto mode the first request may arrive while the model is still
+            # downloading/loading. Prefer the fast cloud ASR then; the next
+            # utterance can use the local model once it is warm.
+            if (mode == "auto") and (not local.ready) and self.config.api_key:
+                self._handle_proxy(path, body)
+                return
+            try:
+                wav = extract_wav(body)
+                if wav is None:
+                    raise RuntimeError("no RIFF/WAVE data in the ASR request")
+                text = local.transcribe(wav)
+                print(f"ASR [local]: {text}")
+                self._send_json(200, {"text": text})
+                return
+            except Exception as exc:
+                print(f"Local ASR failed: {exc}")
+                if mode == "local":
+                    self._send_json(
+                        500, {"error": {"message": f"local ASR failed: {exc}"}}
+                    )
+                    return
+                # auto: fall through to the cloud ASR proxy.
+        if not self.config.api_key:
+            self._send_json(
+                500,
+                {
+                    "error": {
+                        "message": "DeepSeek key is not configured on the PC agent and "
+                                   "local ASR is unavailable (pip install faster-whisper)"
+                    }
+                },
+            )
+            return
+        self._handle_proxy(path, body)
+
+    def _handle_proxy(self, path: str, body: bytes) -> None:
+        if not self.config.api_key:
+            self._send_json(
+                500,
+                {"error": {"message": "DEEPSEEK_API_KEY is not configured on the PC agent"}},
+            )
+            return
+        content_type = self.headers.get("Content-Type") or "application/octet-stream"
+        upstream = join_upstream(self.config.base_url, path)
+        request = urllib.request.Request(
+            upstream,
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "Content-Type": content_type,
+                "Accept": "application/json",
+                "User-Agent": "esp32-p4-pc-agent/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.config.upstream_timeout) as response:
+                data = response.read()
+                status = response.status
+                response_type = response.headers.get("Content-Type", "application/json")
+        except urllib.error.HTTPError as exc:
+            data = exc.read()
+            status = exc.code
+            response_type = exc.headers.get("Content-Type", "application/json")
+            print(f"Upstream {status} for {path}: {data[:300]!r}")
+        except Exception as exc:
+            print(f"Upstream request failed for {path}: {exc}")
+            self._send_json(502, {"error": {"message": f"upstream request failed: {exc}"}})
+            return
+        self._send_bytes(status, data, response_type)
+
+    def _send_status_page(self) -> None:
+        status = self._status_payload()
+        urls = [f"http://{address}:{status['http_port']}" for address in local_ipv4_addresses()]
+        url_lines = "".join(f"<li><code>{html.escape(url)}</code></li>" for url in urls) or (
+            "<li><em>no LAN address detected</em></li>"
+        )
+        monitor_ready = "yes" if status["monitor_ready"] else "warming up"
+        key_state = "configured" if status["deepseek_key"] else "not configured"
+        body = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>ESP32-P4 PC Agent</title>
+<style>
+body {{ font-family: system-ui, sans-serif; margin: 2rem; line-height: 1.5; color: #1f2937; }}
+code {{ background: #f3f4f6; padding: 0.1rem 0.35rem; border-radius: 4px; }}
+li {{ margin: 0.25rem 0; }}
+</style></head><body>
+<h1>ESP32-P4 PC Agent</h1>
+<p>Status: <strong>running</strong>. Monitor: <strong>{monitor_ready}</strong>
+({status['monitor_age_s'] if status['monitor_age_s'] is not None else '-'} s old).
+DeepSeek key: <strong>{key_state}</strong>. ASR: <strong>{html.escape(str(status['asr']))}</strong>.</p>
+<h2>Device URL</h2>
+<p>Open <em>AI 语音助手 → 设置 → API 地址</em> and enter one of these:</p>
+<ul>{url_lines}</ul>
+<p>The API Key can stay empty. The same address is used by the System Monitor
+after the AI app saves it.</p>
+<h2>Endpoints</h2>
+<ul>
+<li><code>GET /monitor</code> — PC health JSON for the System Monitor</li>
+<li><code>POST /v1/tools/asr</code> — WAV speech recognition</li>
+<li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy</li>
+</ul>
+<h2>Notes</h2>
+<p>If the board cannot connect, allow Python through Windows Firewall on the
+private network (TCP port {status['http_port']}), or run this script with
+<code>--token &lt;short-token&gt;</code> and put that token in the device's API Key
+field.</p>
+</body></html>"""
+        self._send_bytes(200, body.encode("utf-8"), "text/html; charset=utf-8")
+
+
+class Sampler:
+    """Builds the JSON snapshot once per interval and keeps the latest copy."""
+
+    def __init__(self, args: argparse.Namespace):
+        self.args = args
+        self.lhm = LibreHardwareMonitorReader(
+            args.lhm_url, min_interval=max(args.interval * 1.5, 1.0)
+        )
+        self.wmi = WmiThermalReader()
+        self.last_net = psutil.net_io_counters()
+        self.last_time = time.monotonic()
+        self.last_disk_io = psutil.disk_io_counters()
+        self.lock = threading.Lock()
+        self.latest: dict | None = None
+        self.latest_monotonic = 0.0
+        psutil.cpu_percent(interval=None)
+
+    def sample(self) -> dict:
         now = time.monotonic()
-        elapsed = max(now - last_time, 1e-3)
+        elapsed = max(now - self.last_time, 1e-3)
         net = psutil.net_io_counters()
-        net_down = (net.bytes_recv - last_net.bytes_recv) * 8.0 / elapsed / 1_000_000.0
-        net_up = (net.bytes_sent - last_net.bytes_sent) * 8.0 / elapsed / 1_000_000.0
-        last_net = net
-        last_time = now
+        net_down = (net.bytes_recv - self.last_net.bytes_recv) * 8.0 / elapsed / 1_000_000.0
+        net_up = (net.bytes_sent - self.last_net.bytes_sent) * 8.0 / elapsed / 1_000_000.0
+        self.last_net = net
+        self.last_time = now
 
         try:
             disk_io = psutil.disk_io_counters()
@@ -474,21 +874,25 @@ def main() -> None:
             disk_io = None
         disk_read = 0.0
         disk_write = 0.0
-        if disk_io is not None and last_disk_io is not None:
-            disk_read = max(disk_io.read_bytes - last_disk_io.read_bytes, 0) / elapsed / (1024.0 * 1024.0)
-            disk_write = max(disk_io.write_bytes - last_disk_io.write_bytes, 0) / elapsed / (1024.0 * 1024.0)
-        last_disk_io = disk_io
+        if disk_io is not None and self.last_disk_io is not None:
+            disk_read = max(disk_io.read_bytes - self.last_disk_io.read_bytes, 0) / elapsed / (
+                1024.0 * 1024.0
+            )
+            disk_write = max(disk_io.write_bytes - self.last_disk_io.write_bytes, 0) / elapsed / (
+                1024.0 * 1024.0
+            )
+        self.last_disk_io = disk_io
 
-        cpu_temp, gpu_temp = lhm.read()
+        cpu_temp, gpu_temp = self.lhm.read()
         if cpu_temp is None:
             cpu_temp = read_psutil_temperature()
         if cpu_temp is None:
-            cpu_temp = wmi_thermal.read()
+            cpu_temp = self.wmi.read()
         if gpu_temp is None:
             gpu_temp = read_gpu_temp()
 
         memory = psutil.virtual_memory()
-        volumes = read_disks(args.disk)
+        volumes = read_disks(self.args.disk)
         disk_used = sum(float(v["used"]) for v in volumes)
         disk_total = sum(float(v["total"]) for v in volumes)
         gpu_util, gpu_mem_used, gpu_mem_total = read_gpu()
@@ -497,6 +901,7 @@ def main() -> None:
             "cpu": round(psutil.cpu_percent(interval=None), 1),
             "mem_used": round(memory.used / (1024.0 * 1024.0), 1),
             "mem_total": round(memory.total / (1024.0 * 1024.0), 1),
+            "mem_pct": round(memory.percent, 1),
             "disk_used": round(disk_used / (1024.0 * 1024.0 * 1024.0), 1),
             "disk_total": round(disk_total / (1024.0 * 1024.0 * 1024.0), 1),
             "disk_count": len(volumes[:6]),
@@ -514,22 +919,199 @@ def main() -> None:
             payload[f"disk{index}_pct"] = round(float(volume["pct"]), 1)
             payload[f"disk{index}_name"] = str(volume["name"])
 
-        sock.sendto(json.dumps(payload).encode("utf-8"), target)
-        worst_disk = max((float(v["pct"]) for v in volumes), default=0.0)
-        source = "" if cpu_temp is None else (" [LHM]" if lhm.available else "")
-        print(
-            f"\rCPU {payload['cpu']:5.1f}%  MEM {memory.percent:5.1f}%  "
-            f"DISK {worst_disk:5.1f}% ({len(volumes)})  GPU {payload['gpu_util']:5.1f}%  "
-            f"TEMP CPU {format_temp(cpu_temp)}C / GPU {format_temp(gpu_temp)}C{source:<6} "
-            f"NET {net_down:6.2f}/{net_up:6.2f} Mb/s  "
-            f"IO {disk_read:5.2f}/{disk_write:5.2f} MB/s",
-            end="",
-            flush=True,
-        )
+        with self.lock:
+            self.latest = payload
+            self.latest_monotonic = time.monotonic()
+        return payload
+
+    def status(self) -> tuple[dict | None, float, float]:
+        with self.lock:
+            snapshot = dict(self.latest) if self.latest is not None else None
+            sampled_at = self.latest_monotonic
+        age = (time.monotonic() - sampled_at) if sampled_at else 0.0
+        return snapshot, sampled_at, age
+
+
+def start_http_server(
+    args: argparse.Namespace, sampler: Sampler, config: AgentConfig
+) -> AgentHTTPServer:
+    server = AgentHTTPServer((args.http_host, args.http_port), AgentRequestHandler)
+    server.sampler = sampler
+    server.config = config
+    thread = threading.Thread(target=server.serve_forever, name="pc-agent-http", daemon=True)
+    thread.start()
+    return server
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="ESP32-P4 PC monitor and AI relay agent")
+    parser.add_argument(
+        "--host",
+        default="255.255.255.255",
+        help="UDP target: board IP, directed broadcast (e.g. 192.168.1.255) or 255.255.255.255",
+    )
+    parser.add_argument("--port", type=int, default=9999, help="UDP port used by the monitor app")
+    parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("--no-udp", action="store_true", help="do not send the legacy UDP broadcast")
+    parser.add_argument(
+        "--disk",
+        default="C:\\" if sys.platform.startswith("win") else "/",
+        help="fallback filesystem when no fixed volumes are reported",
+    )
+    parser.add_argument(
+        "--lhm-url",
+        default=LHM_DEFAULT_URL,
+        help="LibreHardwareMonitor data.json URL (empty string disables it)",
+    )
+    parser.add_argument(
+        "--check-temps",
+        action="store_true",
+        help="print the detected CPU/GPU temperatures and exit",
+    )
+    parser.add_argument("--http-host", default="0.0.0.0", help="HTTP bind address")
+    parser.add_argument(
+        "--http-port", type=int, default=DEFAULT_HTTP_PORT, help="HTTP port used by the board"
+    )
+    parser.add_argument(
+        "--base-url",
+        default=DEFAULT_DEEPSEEK_BASE,
+        help="upstream AI base URL (DeepSeek by default)",
+    )
+    parser.add_argument(
+        "--api-key",
+        default="",
+        help="DeepSeek API key; can also use DEEPSEEK_API_KEY or deepseek_key.txt",
+    )
+    parser.add_argument(
+        "--api-key-file",
+        default="",
+        help="file with the DeepSeek API key (default: deepseek_key.txt next to this script)",
+    )
+    parser.add_argument(
+        "--token",
+        default="",
+        help="optional short token the board must put in its API Key field",
+    )
+    parser.add_argument(
+        "--asr",
+        choices=("auto", "local", "deepseek"),
+        default="auto",
+        help="ASR backend: local faster-whisper, DeepSeek, or auto (default)",
+    )
+    parser.add_argument("--asr-model", default="small", help="faster-whisper model name or path")
+    parser.add_argument("--asr-language", default="zh", help="ASR language code")
+    parser.add_argument(
+        "--asr-device", default="auto", help="faster-whisper device: auto, cpu, cuda"
+    )
+    parser.add_argument(
+        "--asr-compute-type",
+        default="int8",
+        help="faster-whisper compute type: int8, float16, float32",
+    )
+    parser.add_argument(
+        "--upstream-timeout",
+        type=float,
+        default=120.0,
+        help="seconds to wait for the upstream AI API",
+    )
+    args = parser.parse_args()
+
+    if args.check_temps:
+        lhm = LibreHardwareMonitorReader(args.lhm_url, min_interval=max(args.interval * 1.5, 1.0))
+        wmi_thermal = WmiThermalReader()
+        cpu_temp, gpu_temp = lhm.read()
+        if cpu_temp is None:
+            cpu_temp = read_psutil_temperature()
+        if cpu_temp is None:
+            cpu_temp = wmi_thermal.read()
+        if gpu_temp is None:
+            gpu_temp = read_gpu_temp()
+        cpu_text = f"{cpu_temp:.1f} C" if cpu_temp is not None else "unavailable"
+        gpu_text = f"{gpu_temp:.1f} C" if gpu_temp is not None else "unavailable"
+        print(f"CPU temperature: {cpu_text}")
+        print(f"GPU temperature: {gpu_text}")
+        if wmi_thermal.last_error:
+            print(f"thermal zone error: {wmi_thermal.last_error}")
+        return
+
+    api_key = resolve_api_key(args)
+    local_asr = LocalASR(
+        args.asr_model, args.asr_device, args.asr_compute_type, args.asr_language
+    )
+    config = AgentConfig(args, api_key, local_asr)
+    sampler = Sampler(args)
+    if args.asr in ("auto", "local"):
+        local_asr.preload_async()
+
+    try:
+        server = start_http_server(args, sampler, config)
+    except OSError as exc:
+        print(f"Failed to bind HTTP {args.http_host}:{args.http_port}: {exc}")
+        print("Another agent may already be running; choose another --http-port.")
+        return
+
+    print("ESP32-P4 PC agent")
+    print(f"  HTTP: 0.0.0.0:{args.http_port}  (monitor + AI relay)")
+    print(f"  AI upstream: {config.base_url}  (DeepSeek key: "
+          f"{'configured' if api_key else 'NOT configured'})")
+    print(f"  ASR: {config.asr_mode} -> {local_asr.describe() if args.asr != 'deepseek' else 'deepseek'}")
+    addresses = local_ipv4_addresses()
+    for address in addresses:
+        print(f"  device URL: http://{address}:{args.http_port}")
+    if not addresses:
+        print("  device URL: (no LAN address detected; check the Wi-Fi/Ethernet connection)")
+    print("  On the board: AI 语音助手 > 设置 > API 地址 = the device URL above")
+    print("  API Key can stay empty unless --token was used")
+    print(f"  Windows firewall: allow Python on private networks (TCP {args.http_port})")
+    if not args.token:
+        print("  Tip: add --token <short-token> to stop other LAN devices using your key")
+
+    sock = None
+    target = (args.host, args.port)
+    if not args.no_udp:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        print(f"  UDP: sending to {args.host}:{args.port} every {args.interval:.1f}s")
+    print(f"  temperatures: LibreHardwareMonitor at {args.lhm_url or '(disabled)'}")
+    if sampler.wmi.available:
+        probe = sampler.wmi.read()
+        if probe is not None:
+            print(f"  temperatures: ACPI thermal zone probe -> {probe:.1f} C")
+        else:
+            print("  temperatures: ACPI thermal zone probe -> unavailable (CPU temperature stays '--')")
+
+    try:
+        while True:
+            time.sleep(args.interval)
+            payload = sampler.sample()
+            if sock is not None:
+                sock.sendto(json.dumps(payload).encode("utf-8"), target)
+
+            worst_disk = max(
+                (float(payload.get(f"disk{i}_pct", 0.0)) for i in range(payload["disk_count"])),
+                default=0.0,
+            )
+            cpu_temp = payload["cpu_temp"] if payload["cpu_temp"] >= 0 else None
+            gpu_temp = payload["gpu_temp"] if payload["gpu_temp"] >= 0 else None
+            source = "" if cpu_temp is None else (" [LHM]" if sampler.lhm.available else "")
+            print(
+                f"\rCPU {payload['cpu']:5.1f}%  MEM {payload['mem_pct']:5.1f}%  "
+                f"DISK {worst_disk:5.1f}% ({payload['disk_count']})  "
+                f"GPU {payload['gpu_util']:5.1f}%  "
+                f"TEMP CPU {format_temp(cpu_temp)}C / GPU {format_temp(gpu_temp)}C{source:<6} "
+                f"NET {payload['net_down']:6.2f}/{payload['net_up']:6.2f} Mb/s  "
+                f"IO {payload['disk_read']:5.2f}/{payload['disk_write']:5.2f} MB/s",
+                end="",
+                flush=True,
+            )
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        if sock is not None:
+            sock.close()
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\nstopped")
+    main()

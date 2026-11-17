@@ -16,8 +16,10 @@
 #include <vector>
 
 #include "driver/temperature_sensor.h"
+#include "esp_http_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 
 #include "lwip/sockets.h"
 
@@ -45,7 +47,13 @@ constexpr const char *REFRESH_TIMER_NAME = "sysmon_refresh";
 constexpr int32_t REFRESH_PERIOD_MS = 1000;
 constexpr int UDP_PORT = 9999;
 constexpr uint32_t UDP_TASK_STACK_SIZE = 4 * 1024;
+constexpr uint32_t HTTP_TASK_STACK_SIZE = 8 * 1024;
+constexpr UBaseType_t HTTP_TASK_PRIORITY = 4;
 constexpr uint32_t LINK_STALE_MS = 5000;
+
+/* Written by the AI Voice app when the local PC relay is selected. */
+constexpr const char *PC_AGENT_NVS_NAMESPACE = "pc_agent";
+constexpr const char *PC_AGENT_NVS_KEY_BASE_URL = "base_url";
 
 // Absolute paths inside the monitor screen document. Every node id segment is
 // part of the path, so nested cards must be listed explicitly.
@@ -77,6 +85,13 @@ constexpr const char *PATH_IO_WRITE = "/system_monitor/dashboard/bottom/net_card
 SystemMonitorApp::Snapshot g_snapshot;
 std::mutex g_snapshot_mutex;
 std::atomic<bool> g_udp_quit{false};
+
+std::atomic<bool> g_http_quit{false};
+std::atomic<bool> g_http_running{false};
+TaskHandle_t g_http_task = nullptr;
+std::string g_http_monitor_url;
+std::mutex g_source_mutex;
+std::string g_source_label = "UDP :9999";
 
 // Locate a quoted "key" and return a pointer to the first byte of its value.
 // Matching the closing quote avoids accidental hits such as "cpu" inside
@@ -162,6 +177,170 @@ std::string get_json_string(const std::vector<char> &buf, const char *key)
     return value;
 }
 
+void update_snapshot_from_json(const std::vector<char> &buf)
+{
+    std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+    if (std::memchr(buf.data(), '"', buf.size()) == nullptr) {
+        return; // crude guard against non-agent packets
+    }
+    g_snapshot.cpu = get_json_float(buf, "cpu");
+    g_snapshot.mem_used = get_json_float(buf, "mem_used");
+    g_snapshot.mem_total = get_json_float(buf, "mem_total");
+    g_snapshot.disk_used = get_json_float(buf, "disk_used");
+    g_snapshot.disk_total = get_json_float(buf, "disk_total");
+    g_snapshot.gpu_util = get_json_float(buf, "gpu_util");
+    g_snapshot.gpu_mem_used = get_json_float(buf, "gpu_mem_used");
+    g_snapshot.gpu_mem_total = get_json_float(buf, "gpu_mem_total");
+    g_snapshot.net_down = get_json_float(buf, "net_down");
+    g_snapshot.net_up = get_json_float(buf, "net_up");
+    g_snapshot.disk_read = get_json_float(buf, "disk_read");
+    g_snapshot.disk_write = get_json_float(buf, "disk_write");
+    g_snapshot.cpu_temp = get_json_optional_float(buf, "cpu_temp", -1.0F);
+    g_snapshot.gpu_temp = get_json_optional_float(buf, "gpu_temp", -1.0F);
+    const auto disk_count = static_cast<int>(get_json_float(buf, "disk_count"));
+    g_snapshot.disk_count = std::clamp(
+                                disk_count, 0, static_cast<int>(SystemMonitorApp::Snapshot::MAX_DISKS)
+                            );
+    for (int i = 0; i < g_snapshot.disk_count; ++i) {
+        char key[24] = {};
+        std::snprintf(key, sizeof(key), "disk%d_pct", i);
+        g_snapshot.disk_pcts[static_cast<size_t>(i)] = get_json_float(buf, key);
+        std::snprintf(key, sizeof(key), "disk%d_name", i);
+        g_snapshot.disk_names[static_cast<size_t>(i)] = get_json_string(buf, key);
+    }
+    g_snapshot.has_data = true;
+    g_snapshot.last_packet_tick = xTaskGetTickCount();
+}
+
+std::string load_pc_agent_base_url()
+{
+    nvs_handle_t handle;
+    if (nvs_open(PC_AGENT_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+        return {};
+    }
+    size_t length = 0;
+    if (nvs_get_str(handle, PC_AGENT_NVS_KEY_BASE_URL, nullptr, &length) != ESP_OK || length == 0) {
+        nvs_close(handle);
+        return {};
+    }
+    std::string value(length, '\0');
+    if (nvs_get_str(handle, PC_AGENT_NVS_KEY_BASE_URL, value.data(), &length) != ESP_OK) {
+        nvs_close(handle);
+        return {};
+    }
+    nvs_close(handle);
+    while (!value.empty() && ((value.back() == '\0') || (value.back() == ' '))) {
+        value.pop_back();
+    }
+    return value;
+}
+
+std::string build_monitor_url(const std::string &base_url)
+{
+    std::string normalized = base_url;
+    while (!normalized.empty() && ((normalized.back() == '/') || (normalized.back() == ' '))) {
+        normalized.pop_back();
+    }
+    if (normalized.rfind("http://", 0) != 0) {
+        return {};
+    }
+    if ((normalized.size() >= 3) && (normalized.compare(normalized.size() - 3, 3, "/v1") == 0)) {
+        normalized.resize(normalized.size() - 3);
+    }
+    return normalized + "/monitor";
+}
+
+std::string source_label_for(const std::string &base_url)
+{
+    std::string rest = base_url;
+    const auto scheme = rest.find("://");
+    if (scheme != std::string::npos) {
+        rest = rest.substr(scheme + 3);
+    }
+    const auto slash = rest.find('/');
+    if (slash != std::string::npos) {
+        rest.resize(slash);
+    }
+    return "HTTP " + rest;
+}
+
+void set_source_label(const std::string &label)
+{
+    std::lock_guard<std::mutex> lock(g_source_mutex);
+    g_source_label = label;
+}
+
+std::string get_source_label()
+{
+    std::lock_guard<std::mutex> lock(g_source_mutex);
+    return g_source_label;
+}
+
+bool http_fetch_monitor(const std::string &url, std::string &body)
+{
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.timeout_ms = 2500;
+    config.buffer_size = 2048;
+    config.buffer_size_tx = 512;
+    config.disable_auto_redirect = true;
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (client == nullptr) {
+        return false;
+    }
+    esp_http_client_set_method(client, HTTP_METHOD_GET);
+    esp_err_t err = esp_http_client_open(client, 0);
+    if (err != ESP_OK) {
+        esp_http_client_cleanup(client);
+        return false;
+    }
+    (void)esp_http_client_fetch_headers(client);
+    if (esp_http_client_get_status_code(client) != 200) {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        return false;
+    }
+
+    char buffer[1024];
+    int read = 0;
+    while ((read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
+        body.append(buffer, static_cast<size_t>(read));
+        if (body.size() > 64 * 1024) {
+            break;
+        }
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return !body.empty() && (read >= 0);
+}
+
+void http_poll_task(void *)
+{
+    g_http_running = true;
+    while (!g_http_quit.load()) {
+        std::string url;
+        {
+            std::lock_guard<std::mutex> lock(g_source_mutex);
+            url = g_http_monitor_url;
+        }
+        if (!url.empty()) {
+            std::string body;
+            if (http_fetch_monitor(url, body)) {
+                std::vector<char> buf(body.begin(), body.end());
+                buf.push_back('\0');
+                update_snapshot_from_json(buf);
+            }
+        }
+        for (int i = 0; i < 10 && !g_http_quit.load(); ++i) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+    g_http_running = false;
+    g_http_task = nullptr;
+    vTaskDelete(nullptr);
+}
+
 void udp_receive_task(void *)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
@@ -199,39 +378,7 @@ void udp_receive_task(void *)
             continue;
         }
         buf[len] = '\0';
-        {
-            std::lock_guard<std::mutex> lock(g_snapshot_mutex);
-            if (std::memchr(buf.data(), '"', len) == nullptr) {
-                continue; // crude guard against non-agent packets
-            }
-            g_snapshot.cpu = get_json_float(buf, "cpu");
-            g_snapshot.mem_used = get_json_float(buf, "mem_used");
-            g_snapshot.mem_total = get_json_float(buf, "mem_total");
-            g_snapshot.disk_used = get_json_float(buf, "disk_used");
-            g_snapshot.disk_total = get_json_float(buf, "disk_total");
-            g_snapshot.gpu_util = get_json_float(buf, "gpu_util");
-            g_snapshot.gpu_mem_used = get_json_float(buf, "gpu_mem_used");
-            g_snapshot.gpu_mem_total = get_json_float(buf, "gpu_mem_total");
-            g_snapshot.net_down = get_json_float(buf, "net_down");
-            g_snapshot.net_up = get_json_float(buf, "net_up");
-            g_snapshot.disk_read = get_json_float(buf, "disk_read");
-            g_snapshot.disk_write = get_json_float(buf, "disk_write");
-            g_snapshot.cpu_temp = get_json_optional_float(buf, "cpu_temp", -1.0F);
-            g_snapshot.gpu_temp = get_json_optional_float(buf, "gpu_temp", -1.0F);
-            const auto disk_count = static_cast<int>(get_json_float(buf, "disk_count"));
-            g_snapshot.disk_count = std::clamp(
-                                        disk_count, 0, static_cast<int>(SystemMonitorApp::Snapshot::MAX_DISKS)
-                                    );
-            for (int i = 0; i < g_snapshot.disk_count; ++i) {
-                char key[24] = {};
-                std::snprintf(key, sizeof(key), "disk%d_pct", i);
-                g_snapshot.disk_pcts[static_cast<size_t>(i)] = get_json_float(buf, key);
-                std::snprintf(key, sizeof(key), "disk%d_name", i);
-                g_snapshot.disk_names[static_cast<size_t>(i)] = get_json_string(buf, key);
-            }
-            g_snapshot.has_data = true;
-            g_snapshot.last_packet_tick = xTaskGetTickCount();
-        }
+        update_snapshot_from_json(buf);
     }
     lwip_close(sock);
     BROOKESIA_LOGI("SystemMonitor UDP task exited");
@@ -389,8 +536,15 @@ std::expected<void, std::string> SystemMonitorApp::on_start(system::core::AppCon
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
-    if (!ensure_udp_started()) {
-        return std::unexpected("Failed to start SystemMonitor UDP receiver");
+    reload_pc_agent_url();
+    bool receiver_started = false;
+    if (!pc_agent_base_url_.empty()) {
+        receiver_started = ensure_http_started(pc_agent_base_url_);
+    }
+    if (receiver_started) {
+        stop_udp();
+    } else if (!ensure_udp_started()) {
+        return std::unexpected("Failed to start SystemMonitor receiver");
     }
     ensure_temperature_sensor();
 
@@ -411,6 +565,7 @@ std::expected<void, std::string> SystemMonitorApp::on_stop(system::core::AppCont
         // Timer runtime belongs to the context; keep the id for reference only.
         refresh_timer_id_ = system::core::INVALID_TIMER_ID;
     }
+    stop_http();
     stop_udp();
     release_temperature_sensor();
     if (static_cast<bool>(alarm_player_)) {
@@ -422,8 +577,9 @@ std::expected<void, std::string> SystemMonitorApp::on_stop(system::core::AppCont
 
 std::expected<void, std::string> SystemMonitorApp::on_pause(system::core::AppContext &)
 {
-    // Keep the UDP task running while paused so the snapshot stays warm, but stop
-    // painting the hidden GUI (and stop the alarm beeps) until we come back.
+    // Keep the receiver (HTTP or UDP) running while paused so the snapshot stays
+    // warm, but stop painting the hidden GUI (and stop the alarm beeps) until we
+    // come back.
     paused_ = true;
     return {};
 }
@@ -432,7 +588,80 @@ std::expected<void, std::string> SystemMonitorApp::on_resume(system::core::AppCo
 {
     paused_ = false;
     last_alarm_tick_ = 0;
+
+    /* The address may have been changed in the AI app while this app was in the
+     * background; restart the receiver only when it actually changed. */
+    const std::string previous = pc_agent_base_url_;
+    reload_pc_agent_url();
+    if (pc_agent_base_url_ != previous) {
+        stop_http();
+        stop_udp();
+        bool started = false;
+        if (!pc_agent_base_url_.empty()) {
+            started = ensure_http_started(pc_agent_base_url_);
+        }
+        if (!started) {
+            (void)ensure_udp_started();
+        }
+    }
+
     return on_timer(context, refresh_timer_id_, REFRESH_TIMER_NAME);
+}
+
+void SystemMonitorApp::reload_pc_agent_url()
+{
+    pc_agent_base_url_ = load_pc_agent_base_url();
+}
+
+bool SystemMonitorApp::ensure_http_started(const std::string &base_url)
+{
+    const std::string monitor_url = build_monitor_url(base_url);
+    if (monitor_url.empty()) {
+        BROOKESIA_LOGW("SystemMonitor: unsupported PC agent URL: %s", base_url.c_str());
+        return false;
+    }
+    if (http_running_ || g_http_running.load()) {
+        stop_http();
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_source_mutex);
+        g_http_monitor_url = monitor_url;
+        g_source_label = source_label_for(base_url);
+    }
+    g_http_quit = false;
+    g_http_running = false;
+    if (xTaskCreate(
+                http_poll_task, "sysmon_http", HTTP_TASK_STACK_SIZE, nullptr, HTTP_TASK_PRIORITY,
+                &g_http_task
+            ) != pdPASS) {
+        g_http_task = nullptr;
+        BROOKESIA_LOGE("SystemMonitor: failed to create HTTP poll task");
+        return false;
+    }
+    http_running_ = true;
+    BROOKESIA_LOGI("SystemMonitor HTTP polling %s", monitor_url.c_str());
+    return true;
+}
+
+void SystemMonitorApp::stop_http()
+{
+    if (!http_running_ && !g_http_running.load()) {
+        return;
+    }
+    g_http_quit = true;
+    /* A poll may be inside the 2.5 s HTTP timeout; give it time to unwind. */
+    for (int i = 0; (i < 30) && g_http_running.load(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (g_http_running.load() && (g_http_task != nullptr)) {
+        BROOKESIA_LOGW("SystemMonitor: forcing HTTP task deletion");
+        vTaskDelete(g_http_task);
+        g_http_task = nullptr;
+        g_http_running = false;
+    }
+    http_running_ = false;
+    BROOKESIA_LOGI("SystemMonitor HTTP task stopped");
 }
 
 bool SystemMonitorApp::ensure_udp_started()
@@ -441,10 +670,11 @@ bool SystemMonitorApp::ensure_udp_started()
         return true;
     }
     g_udp_quit = false;
+    set_source_label("UDP :9999");
     {
         BROOKESIA_THREAD_CONFIG_GUARD({
             .stack_size = UDP_TASK_STACK_SIZE,
-            .stack_in_ext = true,
+            .stack_in_ext = false,
         });
         boost::thread udp_thread([]() { udp_receive_task(nullptr); });
         udp_thread.detach();
@@ -581,8 +811,10 @@ std::expected<void, std::string> SystemMonitorApp::on_timer(
         return value < 0 ? 0 : (value > 100 ? 100 : value);
     };
 
+    const std::string source = get_source_label();
+
     if (!link_fresh) {
-        set_text(PATH_LINK_STATE, "WAITING FOR PC AGENT    UDP :9999");
+        set_text(PATH_LINK_STATE, "WAITING FOR PC AGENT  " + source);
         set_arc(PATH_CPU_ARC, 0);
         set_arc(PATH_MEM_ARC, 0);
         set_arc(PATH_DISK_ARC, 0);
@@ -667,7 +899,7 @@ std::expected<void, std::string> SystemMonitorApp::on_timer(
         cpu_temp_text += " HIGH!";
     }
 
-    set_text(PATH_LINK_STATE, "LINK ONLINE    UDP :9999");
+    set_text(PATH_LINK_STATE, "LINK ONLINE  " + source);
 
     set_arc(PATH_CPU_ARC, cpu_pct);
     set_text(PATH_CPU_VALUE, format_str("%d%%", static_cast<int>(cpu_pct)));

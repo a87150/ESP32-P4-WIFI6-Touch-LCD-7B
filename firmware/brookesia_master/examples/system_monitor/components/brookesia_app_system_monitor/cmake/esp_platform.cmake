@@ -6,6 +6,7 @@ idf_component_register(
     INCLUDE_DIRS ${COMPONENT_INCLUDE_DIRS}
     PRIV_INCLUDE_DIRS ${COMPONENT_PRIVATE_INCLUDE_DIRS}
     REQUIRES ${COMPONENT_REQUIRES}
+    PRIV_REQUIRES nvs_flash esp_http_client
 )
 
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)

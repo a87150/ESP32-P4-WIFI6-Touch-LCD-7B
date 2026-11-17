@@ -64,6 +64,11 @@ private:
     void load_settings();
     void save_settings() const;
     bool is_deepseek() const;
+    bool is_local_relay() const;
+    bool has_credentials() const;
+    std::string provider_hint() const;
+    void save_pc_agent_base_url(const std::string &base_url) const;
+    static std::string normalize_base_url(std::string value);
     void apply_agent_settings(system::core::AppContext &context);
     void subscribe_actions(system::core::AppContext &context);
     void subscribe_agent_events();

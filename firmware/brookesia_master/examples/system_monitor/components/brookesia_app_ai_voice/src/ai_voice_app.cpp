@@ -42,6 +42,12 @@ constexpr const char *NVS_KEY_API_KEY = "api_key";
 constexpr const char *NVS_KEY_BASE_URL = "base_url";
 constexpr const char *NVS_KEY_VOICE = "voice";
 
+/* Shared with the System Monitor app. The AI app writes this only while the
+ * local PC relay is selected, so both apps use the same address. */
+constexpr const char *PC_AGENT_NVS_NAMESPACE = "pc_agent";
+constexpr const char *PC_AGENT_NVS_KEY_BASE_URL = "base_url";
+constexpr const char *DEFAULT_RELAY_PORT = "8787";
+
 constexpr const char *DEFAULT_MODEL = "gpt-realtime";
 constexpr const char *DEFAULT_BASE_URL = "https://api.openai.com";
 constexpr const char *DEFAULT_VOICE = "alloy";
@@ -87,6 +93,87 @@ bool contains_ci(const std::string &text, const char *needle)
 bool looks_like_deepseek(const std::string &text)
 {
     return contains_ci(text, "deepseek");
+}
+
+/**
+ * @brief True for a plain-HTTP LAN relay, not for an official cloud endpoint.
+ *
+ * The device cannot type a long API key comfortably, so a PC relay on the LAN
+ * terminates DeepSeek auth. Anything that is HTTP and is not the official
+ * DeepSeek/OpenAI host is treated as that relay.
+ */
+bool looks_like_local_relay(const std::string &url)
+{
+    if (url.size() <= 7) {
+        return false;
+    }
+    const std::string scheme = url.substr(0, 7);
+    if ((scheme != "http://") && (scheme != "HTTP://")) {
+        return false;
+    }
+
+    std::string host = url.substr(7);
+    const auto slash = host.find('/');
+    if (slash != std::string::npos) {
+        host.resize(slash);
+    }
+    const auto colon = host.find(':');
+    if (colon != std::string::npos) {
+        host.resize(colon);
+    }
+    if (host.empty()) {
+        return false;
+    }
+    return !contains_ci(host, "deepseek.com") && !contains_ci(host, "openai.com");
+}
+
+/* Accept both "192.168.1.10:8787" and "http://192.168.1.10", and make the
+ * default relay port explicit so the user only has to type an IP address. */
+std::string normalize_base_url_value(std::string value)
+{
+    auto is_space = [](unsigned char ch) {
+        return std::isspace(ch) != 0;
+    };
+    while (!value.empty() && is_space(static_cast<unsigned char>(value.front()))) {
+        value.erase(value.begin());
+    }
+    while (!value.empty() && is_space(static_cast<unsigned char>(value.back()))) {
+        value.pop_back();
+    }
+    if (value.empty()) {
+        return value;
+    }
+
+    std::string lower = value;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if ((lower.rfind("http://", 0) != 0) && (lower.rfind("https://", 0) != 0)) {
+        value = "http://" + value;
+        lower = "http://" + lower;
+    } else if (lower.rfind("http://", 0) == 0) {
+        value.replace(0, 7, "http://");
+    } else {
+        value.replace(0, 8, "https://");
+    }
+
+    while (!value.empty() && value.back() == '/') {
+        value.pop_back();
+    }
+    if (!looks_like_local_relay(value)) {
+        return value;
+    }
+
+    constexpr size_t SCHEME_LEN = 7;
+    std::string host_port = value.substr(SCHEME_LEN);
+    const auto slash = host_port.find('/');
+    if (slash != std::string::npos) {
+        host_port.resize(slash);
+    }
+    if (!host_port.empty() && (host_port.find(':') == std::string::npos)) {
+        value.insert(SCHEME_LEN + host_port.size(), std::string(":") + DEFAULT_RELAY_PORT);
+    }
+    return value;
 }
 
 std::string general_state_text(const std::string &state)
@@ -193,6 +280,9 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
     keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
 
     load_settings();
+    /* Publish the relay address for the System Monitor even when the user does
+     * not edit a field in this session (for example after a firmware update). */
+    save_pc_agent_base_url(is_local_relay() ? settings_.base_url : std::string());
 
     /* Binding starts the AgentManager service (services are started on first
      * bind) and keeps it alive while the app is in the foreground. */
@@ -213,22 +303,18 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         BROOKESIA_LOGW("Failed to start AI status timer: %1%", timer.error());
     }
 
-    if (settings_.api_key.empty()) {
+    if (!has_credentials()) {
         set_status_text(context, "未配置");
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "请先配置 API Key"
+            PATH_AGENT_TEXT, "ai_agent_text", "请先配置 API 地址（本机中转可留空 Key）"
         );
-        set_hint_text(context, "点下方「设置」填写 API Key 与 API 地址");
+        set_hint_text(context, "点「设置」填写 API 地址；本机中转填 http://电脑IP:8787");
         open_settings(context);
     } else {
         (void)context.gui().set_binding_value(
             PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」开始说话"
         );
-        set_hint_text(
-            context,
-            is_deepseek() ? "DeepSeek 回合制对话，本地语音合成；说「Hi ESP」唤醒"
-                          : "打开应用即自动连接；说「Hi ESP」唤醒后直接说话"
-        );
+        set_hint_text(context, provider_hint());
         start_conversation(context);
     }
 
@@ -271,7 +357,7 @@ std::expected<void, std::string> AiVoiceApp::on_resume(system::core::AppContext 
     refresh_settings_ui(context);
     refresh_status(context);
 
-    if (!conversation_started_ && !settings_.api_key.empty()) {
+    if (!conversation_started_ && has_credentials()) {
         start_conversation(context);
     }
     return {};
@@ -325,6 +411,8 @@ void AiVoiceApp::load_settings()
     }
     if (settings_.base_url.empty()) {
         settings_.base_url = DEFAULT_BASE_URL;
+    } else {
+        settings_.base_url = normalize_base_url_value(settings_.base_url);
     }
     if (settings_.voice.empty()) {
         settings_.voice = DEFAULT_VOICE;
@@ -344,11 +432,61 @@ void AiVoiceApp::save_settings() const
     nvs_set_str(handle, NVS_KEY_VOICE, settings_.voice.c_str());
     nvs_commit(handle);
     nvs_close(handle);
+
+    /* The System Monitor polls the same PC agent, so publish the relay address
+     * only while the local relay is selected. Switching back to a cloud
+     * endpoint removes it and the monitor falls back to UDP. */
+    save_pc_agent_base_url(is_local_relay() ? settings_.base_url : std::string());
+}
+
+void AiVoiceApp::save_pc_agent_base_url(const std::string &base_url) const
+{
+    nvs_handle_t handle;
+    if (nvs_open(PC_AGENT_NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    if (base_url.empty()) {
+        nvs_erase_key(handle, PC_AGENT_NVS_KEY_BASE_URL);
+    } else {
+        nvs_set_str(handle, PC_AGENT_NVS_KEY_BASE_URL, base_url.c_str());
+    }
+    nvs_commit(handle);
+    nvs_close(handle);
 }
 
 bool AiVoiceApp::is_deepseek() const
 {
-    return looks_like_deepseek(settings_.base_url) || looks_like_deepseek(settings_.model);
+    return is_local_relay() || looks_like_deepseek(settings_.base_url) ||
+           looks_like_deepseek(settings_.model);
+}
+
+bool AiVoiceApp::is_local_relay() const
+{
+    return looks_like_local_relay(settings_.base_url);
+}
+
+bool AiVoiceApp::has_credentials() const
+{
+    /* A LAN relay keeps the real key on the PC; the device may leave it empty.
+     * When a token was configured on the relay, the user can still put that
+     * short token in the key field. */
+    return is_local_relay() || !settings_.api_key.empty();
+}
+
+std::string AiVoiceApp::provider_hint() const
+{
+    if (is_local_relay()) {
+        return "本机中转（DeepSeek），本地语音合成；说「Hi ESP」唤醒";
+    }
+    if (is_deepseek()) {
+        return "DeepSeek 回合制对话，本地语音合成；说「Hi ESP」唤醒";
+    }
+    return "打开应用即自动连接；说「Hi ESP」唤醒后直接说话";
+}
+
+std::string AiVoiceApp::normalize_base_url(std::string value)
+{
+    return normalize_base_url_value(std::move(value));
 }
 
 void AiVoiceApp::apply_agent_settings(system::core::AppContext &context)
@@ -361,9 +499,14 @@ void AiVoiceApp::apply_agent_settings(system::core::AppContext &context)
     }
 
     if (is_deepseek()) {
+        /* The relay ignores this value unless --token was used, but the agent
+         * requires a non-empty key. "local" keeps the device configuration
+         * valid without exposing the real DeepSeek key. */
+        const std::string api_key =
+            (settings_.api_key.empty() && is_local_relay()) ? "local" : settings_.api_key;
         DeepseekHelper::Info info{
             .model = settings_.model,
-            .api_key = settings_.api_key,
+            .api_key = api_key,
             .base_url = settings_.base_url,
         };
         auto set_info_result = AgentHelper::call_function_sync(
@@ -390,7 +533,10 @@ void AiVoiceApp::apply_agent_settings(system::core::AppContext &context)
         if (!set_mode_result) {
             BROOKESIA_LOGW("Failed to set half-duplex chat mode: %1%", set_mode_result.error());
         }
-        BROOKESIA_LOGI("Using DeepSeek turn-based agent");
+        BROOKESIA_LOGI(
+            "Using DeepSeek turn-based agent (%s)",
+            is_local_relay() ? "local PC relay" : "cloud"
+        );
         return;
     }
 
@@ -506,7 +652,7 @@ void AiVoiceApp::subscribe_agent_events()
             speaking_ = false;
             listening_ = false;
             set_status_text(*context_, is_unexpected ? "连接已断开" : "已停止");
-            if (restart_pending_ && !settings_.api_key.empty()) {
+            if (restart_pending_ && has_credentials()) {
                 restart_pending_ = false;
                 start_conversation(*context_);
                 return;
@@ -578,9 +724,9 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
         set_status_text(context, "代理服务不可用");
         return;
     }
-    if (settings_.api_key.empty()) {
+    if (!has_credentials()) {
         set_status_text(context, "未配置");
-        set_hint_text(context, "点下方「设置」填写 API Key 与 API 地址");
+        set_hint_text(context, "点「设置」填写 API 地址；本机中转填 http://电脑IP:8787");
         return;
     }
     if (conversation_started_) {
@@ -668,11 +814,11 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
         BROOKESIA_LOGI("AI settings screen closed");
     }
 
-    if (!settings_.api_key.empty() && !conversation_started_) {
+    if (has_credentials() && !conversation_started_) {
         (void)context.gui().set_binding_value(
             PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」开始说话"
         );
-        set_hint_text(context, "说「Hi ESP」唤醒后直接说话");
+        set_hint_text(context, provider_hint());
         start_conversation(context);
     }
 }
@@ -745,7 +891,12 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
     switch (field) {
     case EditField::Model:
         settings_.model = result.text.empty() ? DEFAULT_MODEL : result.text;
-        if (looks_like_deepseek(settings_.model) && (settings_.base_url == DEFAULT_BASE_URL)) {
+        if (is_local_relay()) {
+            if (!looks_like_deepseek(settings_.model)) {
+                settings_.model = DEFAULT_DEEPSEEK_MODEL;
+            }
+        } else if (looks_like_deepseek(settings_.model) &&
+                   (settings_.base_url == DEFAULT_BASE_URL)) {
             settings_.base_url = DEFAULT_DEEPSEEK_BASE_URL;
         }
         break;
@@ -753,8 +904,17 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
         settings_.api_key = result.text;
         break;
     case EditField::BaseUrl:
-        settings_.base_url = result.text.empty() ? DEFAULT_BASE_URL : result.text;
-        if (looks_like_deepseek(settings_.base_url)) {
+        settings_.base_url = normalize_base_url(result.text);
+        if (settings_.base_url.empty()) {
+            settings_.base_url = DEFAULT_BASE_URL;
+        }
+        if (is_local_relay()) {
+            /* The PC relay speaks the DeepSeek API. Keep the user on a model
+             * that endpoint can serve, even if the previous one was OpenAI. */
+            if (!looks_like_deepseek(settings_.model)) {
+                settings_.model = DEFAULT_DEEPSEEK_MODEL;
+            }
+        } else if (looks_like_deepseek(settings_.base_url)) {
             if (settings_.model == DEFAULT_MODEL) {
                 settings_.model = DEFAULT_DEEPSEEK_MODEL;
             }
@@ -776,8 +936,13 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
     }
     refresh_settings_ui(*context_);
 
-    if (settings_.api_key.empty()) {
-        set_hint_text(*context_, "点下方「设置」填写 API Key");
+    if (!has_credentials()) {
+        set_hint_text(*context_, "请填写 API Key，或把 API 地址设为 http://电脑IP:8787");
+        return;
+    }
+
+    if (!conversation_started_ && is_local_relay() && settings_.api_key.empty()) {
+        set_hint_text(*context_, "本机中转已配置，Key 可留空");
         return;
     }
 
@@ -791,15 +956,21 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
 void AiVoiceApp::refresh_settings_ui(system::core::AppContext &context)
 {
     (void)context.gui().set_binding_value(PATH_SETTINGS_MODEL, "ai_model_value", settings_.model);
-    (void)context.gui().set_binding_value(
-        PATH_SETTINGS_API_KEY, "ai_api_key_value", mask_api_key(settings_.api_key)
-    );
+    const std::string key_display = settings_.api_key.empty()
+                                    ? (is_local_relay() ? "可留空（本机中转）" : "未设置")
+                                    : mask_api_key(settings_.api_key);
+    (void)context.gui().set_binding_value(PATH_SETTINGS_API_KEY, "ai_api_key_value", key_display);
     (void)context.gui().set_binding_value(PATH_SETTINGS_BASE_URL, "ai_base_url_value", settings_.base_url);
     (void)context.gui().set_binding_value(PATH_SETTINGS_VOICE, "ai_voice_value", settings_.voice);
 
-    const std::string provider = is_deepseek() ? "DeepSeek 回合制（本地语音）" : "OpenAI Realtime";
+    const std::string provider = is_local_relay()
+                                 ? "本机中转（DeepSeek 回合制）"
+                                 : (is_deepseek() ? "DeepSeek 回合制（本地语音）" : "OpenAI Realtime");
     std::string hint = "当前：" + provider + "。点击任意一项编辑，修改后自动保存";
-    if (is_deepseek()) {
+    if (is_local_relay()) {
+        hint = "本机中转：" + settings_.base_url +
+               "；Key 可留空（电脑端设了 token 时填 token），系统监控也使用该地址";
+    } else if (is_deepseek()) {
         hint = "当前：DeepSeek 回合制。API 地址 https://api.deepseek.com，模型 deepseek-flash";
     }
     (void)context.gui().set_binding_value(PATH_SETTINGS_HINT, "ai_settings_hint", hint);

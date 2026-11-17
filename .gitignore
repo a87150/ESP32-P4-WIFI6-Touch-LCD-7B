@@ -38,6 +38,10 @@ __pycache__/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Local PC agent secrets (DeepSeek API key)
+deepseek_key.txt
+**/deepseek_key.txt
 **/.pytest_cache/
 
 # Frontend example generated outputs

@@ -14,7 +14,10 @@
 namespace esp_brookesia::app::system_monitor {
 
 /**
- * @brief Live PC health dashboard fed by UDP broadcasts from scripts/pc_agent.py.
+ * @brief Live PC health dashboard fed by the PC agent.
+ *
+ * The board polls the same LAN agent as the AI Voice app (HTTP /monitor). When
+ * no agent address has been saved yet it keeps the legacy UDP receiver.
  */
 class SystemMonitorApp final: public system::core::IApp {
 public:
@@ -67,6 +70,9 @@ public:
 private:
     bool ensure_udp_started();
     void stop_udp();
+    bool ensure_http_started(const std::string &base_url);
+    void stop_http();
+    void reload_pc_agent_url();
     bool ensure_temperature_sensor();
     void release_temperature_sensor();
     float read_soc_temperature();
@@ -75,6 +81,8 @@ private:
     system::core::TimerId refresh_timer_id_ = system::core::INVALID_TIMER_ID;
     bool paused_ = false;
     bool udp_running_ = false;
+    bool http_running_ = false;
+    std::string pc_agent_base_url_;
     void *udp_task_handle_ = nullptr; // TaskHandle_t, kept as void* to avoid FreeRTOS includes
     void *temperature_sensor_ = nullptr; // temperature_sensor_handle_t
     hal::InterfaceHandle<hal::audio::CodecPlayerIface> alarm_player_;
