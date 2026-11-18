@@ -2,8 +2,24 @@
     "type": "screenFlow",
     "id": "system_monitor_flow",
     "screens": [
-        "system_monitor"
+        "system_monitor",
+        "sysmon_settings"
     ],
     "initial": "system_monitor",
-    "transitions": []
+    "transitions": [
+        {
+            "from": [
+                "system_monitor"
+            ],
+            "action": "open_settings",
+            "to": "sysmon_settings"
+        },
+        {
+            "from": [
+                "sysmon_settings"
+            ],
+            "action": "close_settings",
+            "to": "system_monitor"
+        }
+    ]
 }

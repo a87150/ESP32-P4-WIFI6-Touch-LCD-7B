@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "brookesia/gui_interface.hpp"
+#include "brookesia/server_config/server_config.hpp"
 #include "brookesia/service_manager/event/registry.hpp"
 #include "brookesia/service_manager/service/manager.hpp"
 #include "brookesia/system_core.hpp"
@@ -17,10 +18,10 @@ namespace esp_brookesia::app::ai_voice {
 /**
  * @brief In-system AI voice chat app.
  *
- * Talks to the OpenAI realtime agent through the AgentManager service. The app
- * stores the model / API key / voice locally, activates and starts the agent so
- * the on-board wake word engine can listen, and mirrors the conversation
- * transcript and agent state on screen.
+ * Talks to the DeepSeek turn-based agent through the AgentManager service. The
+ * PC agent owns the model, API key and ASR backend; the board only stores the
+ * server IP/port, activates and starts the agent so the on-board wake word
+ * engine can listen, and mirrors the conversation transcript on screen.
  */
 class AiVoiceApp final: public system::core::IApp {
 public:
@@ -46,29 +47,15 @@ public:
     ) override;
 
 private:
-    struct Settings {
-        std::string model;
-        std::string api_key;
-        std::string base_url;
-        std::string voice;
-    };
-
     enum class EditField {
         None,
-        Model,
-        ApiKey,
-        BaseUrl,
-        Voice,
+        Host,
+        Port,
     };
 
     void load_settings();
     void save_settings() const;
-    bool is_deepseek() const;
-    bool is_local_relay() const;
-    bool has_credentials() const;
-    std::string provider_hint() const;
-    void save_pc_agent_base_url(const std::string &base_url) const;
-    static std::string normalize_base_url(std::string value);
+    bool has_server() const;
     void apply_agent_settings(system::core::AppContext &context);
     void subscribe_actions(system::core::AppContext &context);
     void subscribe_agent_events();
@@ -83,10 +70,8 @@ private:
     void set_status_text(system::core::AppContext &context, const std::string &text);
     void set_hint_text(system::core::AppContext &context, const std::string &text);
 
-    static std::string mask_api_key(const std::string &key);
-
     system::core::AppContext *context_ = nullptr;
-    Settings settings_;
+    server_config::ServerConfig server_;
     EditField editing_field_ = EditField::None;
     system::core::KeyboardRequestId keyboard_request_id_ =
         system::core::INVALID_KEYBOARD_REQUEST_ID;

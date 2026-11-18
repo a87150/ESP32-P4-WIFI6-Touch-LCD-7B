@@ -64,20 +64,84 @@
                             }
                         },
                         {
-                            "type": "label",
-                            "id": "link_state",
-                            "style": {
-                                "textColor": "#fbbf24",
-                                "fontSize": "${constant.sysmon.font.status}"
-                            },
-                            "labelProps": {
-                                "text": "WAITING FOR PC AGENT    UDP :9999"
+                            "type": "container",
+                            "id": "header_right",
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "end",
+                                "crossAlign": "center",
+                                "gap": "12dp"
                             },
                             "placement": {
                                 "mode": "relative",
                                 "width": "wrap",
-                                "height": "wrap"
-                            }
+                                "height": "match"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "link_state",
+                                    "style": {
+                                        "textColor": "#fbbf24",
+                                        "fontSize": "${constant.sysmon.font.status}"
+                                    },
+                                    "labelProps": {
+                                        "text": "WAITING FOR PC AGENT    UDP :9999"
+                                    },
+                                    "placement": {
+                                        "mode": "relative",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "button",
+                                    "id": "settings",
+                                    "events": [
+                                        {
+                                            "type": "clicked",
+                                            "action": "sysmon.settings.open"
+                                        }
+                                    ],
+                                    "style": {
+                                        "bgColor": "#1b2740",
+                                        "radius": "10dp",
+                                        "borderWidth": "0dp"
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "mainAlign": "center",
+                                        "crossAlign": "center"
+                                    },
+                                    "placement": {
+                                        "mode": "relative",
+                                        "width": "72dp",
+                                        "height": "36dp"
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "text",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": "设置"
+                                            },
+                                            "style": {
+                                                "textColor": "#c7d3e6",
+                                                "fontSize": "${constant.sysmon.font.status}"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
                         }
                     ]
                 },

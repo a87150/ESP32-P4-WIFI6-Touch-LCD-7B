@@ -1,0 +1,354 @@
+{
+    "type": "viewScreen",
+    "id": "sysmon_settings",
+    "mountMode": "dynamic",
+    "commonProps": {
+        "scrollable": false
+    },
+    "style": {
+        "bgColor": "#070b14"
+    },
+    "children": [
+        {
+            "type": "container",
+            "id": "page",
+            "commonProps": {
+                "clickable": false,
+                "scrollable": false
+            },
+            "layout": {
+                "type": "flex",
+                "flexFlow": "column",
+                "mainAlign": "start",
+                "crossAlign": "stretch",
+                "gap": "${constant.sysmon.layout.sectionGap}"
+            },
+            "style": {
+                "padding": "0dp"
+            },
+            "placement": {
+                "mode": "absolute",
+                "x": "${constant.sysmon.layout.pageX}",
+                "y": "${constant.sysmon.layout.pageY}",
+                "width": "${constant.sysmon.layout.pageWidth}",
+                "height": "${constant.sysmon.layout.pageHeight}"
+            },
+            "children": [
+                {
+                    "type": "container",
+                    "id": "header",
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "row",
+                        "mainAlign": "start",
+                        "crossAlign": "center",
+                        "gap": "12dp"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "${constant.sysmon.layout.headerHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "button",
+                            "id": "back",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "sysmon.settings.close"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#1b2740",
+                                "radius": "10dp",
+                                "borderWidth": "0dp"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "mainAlign": "center",
+                                "crossAlign": "center"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "96dp",
+                                "height": "36dp"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "text",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "返回"
+                                    },
+                                    "style": {
+                                        "textColor": "#c7d3e6",
+                                        "fontSize": "${constant.sysmon.font.status}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "type": "label",
+                            "id": "title",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "服务器设置"
+                            },
+                            "style": {
+                                "textColor": "#e6edf7",
+                                "fontSize": "${constant.sysmon.font.title}"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "card",
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "column",
+                        "mainAlign": "start",
+                        "crossAlign": "stretch",
+                        "gap": "14dp"
+                    },
+                    "style": {
+                        "bgColor": "#0f1624",
+                        "radius": "${constant.sysmon.layout.cardRadius}",
+                        "borderWidth": "1dp",
+                        "borderColor": "#1b2740",
+                        "padding": "20dp"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap"
+                    },
+                    "children": [
+                        {
+                            "type": "button",
+                            "id": "server_host",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "sysmon.edit.host"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "12dp",
+                                "borderWidth": "0dp",
+                                "padding": "16dp"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "64dp"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "服务器 IP"
+                                    },
+                                    "style": {
+                                        "textColor": "#8b97ad",
+                                        "fontSize": "${constant.sysmon.font.status}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#e6edf7",
+                                                "fontSize": "${constant.sysmon.font.status}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "sysmon_server_host_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "server_port",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "sysmon.edit.port"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "12dp",
+                                "borderWidth": "0dp",
+                                "padding": "16dp"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "64dp"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "端口"
+                                    },
+                                    "style": {
+                                        "textColor": "#8b97ad",
+                                        "fontSize": "${constant.sysmon.font.status}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#e6edf7",
+                                                "fontSize": "${constant.sysmon.font.status}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "sysmon_server_port_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "label",
+                    "id": "hint",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "labelProps": {
+                        "text": "填写电脑 IP 和端口；AI 对话与系统监控共用此地址"
+                    },
+                    "style": {
+                        "textColor": "#6b7a90",
+                        "fontSize": "${constant.sysmon.font.caption}"
+                    },
+                    "bindings": {
+                        "labelProps.text": "sysmon_settings_hint"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap"
+                    }
+                }
+            ]
+        }
+    ]
+}

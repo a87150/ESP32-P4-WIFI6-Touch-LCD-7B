@@ -6,9 +6,12 @@
 #include <memory>
 #include <array>
 #include <string>
+#include <vector>
 
 #include "brookesia/hal_interface.hpp"
 #include "brookesia/hal_interface/interfaces/audio/codec_player.hpp"
+#include "brookesia/gui_interface.hpp"
+#include "brookesia/server_config/server_config.hpp"
 #include "brookesia/system_core.hpp"
 
 namespace esp_brookesia::app::system_monitor {
@@ -68,21 +71,42 @@ public:
     };
 
 private:
+    enum class EditField {
+        None,
+        Host,
+        Port,
+    };
+
     bool ensure_udp_started();
     void stop_udp();
     bool ensure_http_started(const std::string &base_url);
     void stop_http();
-    void reload_pc_agent_url();
+    void load_settings();
+    void save_settings() const;
+    bool has_server() const;
+    void apply_server();
+    void subscribe_actions(system::core::AppContext &context);
+    void open_settings(system::core::AppContext &context);
+    void close_settings(system::core::AppContext &context);
+    void edit_field(system::core::AppContext &context, EditField field);
+    void handle_keyboard_result(const system::core::KeyboardResult &result);
+    void refresh_settings_ui(system::core::AppContext &context);
     bool ensure_temperature_sensor();
     void release_temperature_sensor();
     float read_soc_temperature();
     void play_alarm_if_due(uint32_t now_tick);
 
+    system::core::AppContext *context_ = nullptr;
+    server_config::ServerConfig server_;
+    EditField editing_field_ = EditField::None;
+    system::core::KeyboardRequestId keyboard_request_id_ =
+        system::core::INVALID_KEYBOARD_REQUEST_ID;
+    std::vector<gui::ScopedConnection> action_connections_;
+    std::string pc_agent_base_url_;
     system::core::TimerId refresh_timer_id_ = system::core::INVALID_TIMER_ID;
     bool paused_ = false;
     bool udp_running_ = false;
     bool http_running_ = false;
-    std::string pc_agent_base_url_;
     void *udp_task_handle_ = nullptr; // TaskHandle_t, kept as void* to avoid FreeRTOS includes
     void *temperature_sensor_ = nullptr; // temperature_sensor_handle_t
     hal::InterfaceHandle<hal::audio::CodecPlayerIface> alarm_player_;

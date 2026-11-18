@@ -4,6 +4,7 @@
         "constants/default.json",
         "images/index.json",
         "screens/system_monitor.json",
+        "screens/sysmon_settings.json",
         "flows/system_monitor_flow.json"
     ],
     "variants": [

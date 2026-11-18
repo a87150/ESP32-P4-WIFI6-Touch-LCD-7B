@@ -73,6 +73,7 @@ except ImportError:  # pragma: no cover - friendly hint for end users
 LHM_DEFAULT_URL = "http://127.0.0.1:8085/data.json"
 DEFAULT_HTTP_PORT = 8787
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-flash"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
@@ -589,11 +590,12 @@ class AgentConfig:
     def __init__(self, args: argparse.Namespace, api_key: str, local_asr: LocalASR):
         self.base_url = args.base_url.rstrip("/") or DEFAULT_DEEPSEEK_BASE
         self.api_key = api_key
-        self.token = args.token.strip()
         self.asr_mode = args.asr
         self.local_asr = local_asr
         self.upstream_timeout = args.upstream_timeout
         self.http_port = args.http_port
+        self.model = args.model.strip() or DEFAULT_MODEL
+        self.system_prompt = args.system_prompt.strip()
 
 
 class AgentHTTPServer(ThreadingHTTPServer):
@@ -666,13 +668,6 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             return None
         return body
 
-    def _authorized(self) -> bool:
-        if not self.config.token:
-            return True
-        expected = f"Bearer {self.config.token}"
-        actual = self.headers.get("Authorization", "")
-        return actual == expected
-
     def _status_payload(self) -> dict:
         snapshot, sampled_at, age = self.sampler.status()
         return {
@@ -680,12 +675,55 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             "monitor_ready": snapshot is not None,
             "monitor_age_s": round(age, 2) if sampled_at else None,
             "deepseek_key": bool(self.config.api_key),
-            "token_required": bool(self.config.token),
             "asr": self.config.local_asr.describe() if self.config.asr_mode != "deepseek"
             else "deepseek",
+            "model": self.config.model,
+            "system_prompt": bool(self.config.system_prompt),
             "http_port": self.config.http_port,
             "base_url": self.config.base_url,
         }
+
+    def _config_payload(self) -> dict:
+        return {
+            "provider": "deepseek",
+            "model": self.config.model,
+            "asr": self.config.local_asr.describe() if self.config.asr_mode != "deepseek"
+            else "deepseek",
+            "voice": "xiaole",
+            "chat_path": "/v1/chat/completions",
+            "asr_path": "/v1/tools/asr",
+        }
+
+    def _apply_chat_overrides(self, body: bytes) -> bytes:
+        """Let the PC, not the board, choose the model/system prompt."""
+        if not (self.config.model or self.config.system_prompt):
+            return body
+        try:
+            payload = json.loads(body)
+        except Exception:
+            return body
+        if not isinstance(payload, dict):
+            return body
+        if self.config.model:
+            payload["model"] = self.config.model
+        if self.config.system_prompt:
+            messages = payload.get("messages")
+            if isinstance(messages, list):
+                replaced = False
+                for message in messages:
+                    if isinstance(message, dict) and message.get("role") == "system":
+                        base = message.get("content")
+                        if not isinstance(base, str):
+                            base = ""
+                        message["content"] = (
+                            base + "\n\n" + self.config.system_prompt
+                            if base else self.config.system_prompt
+                        )
+                        replaced = True
+                        break
+                if not replaced:
+                    messages.insert(0, {"role": "system", "content": self.config.system_prompt})
+        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -703,6 +741,9 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         if path in ("/health", "/status"):
             self._send_json(200, self._status_payload())
             return
+        if path in ("/v1/config", "/config"):
+            self._send_json(200, self._config_payload())
+            return
         if path in ("/monitor", "/v1/monitor"):
             snapshot, _sampled_at, _age = self.sampler.status()
             if snapshot is None:
@@ -714,9 +755,6 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
-        if not self._authorized():
-            self._send_json(401, {"error": {"message": "invalid relay token"}})
-            return
         body = self._read_body()
         if body is None:
             return
@@ -775,6 +813,8 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             )
             return
         content_type = self.headers.get("Content-Type") or "application/octet-stream"
+        if path.endswith("/chat/completions"):
+            body = self._apply_chat_overrides(body)
         upstream = join_upstream(self.config.base_url, path)
         request = urllib.request.Request(
             upstream,
@@ -805,8 +845,11 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
 
     def _send_status_page(self) -> None:
         status = self._status_payload()
-        urls = [f"http://{address}:{status['http_port']}" for address in local_ipv4_addresses()]
-        url_lines = "".join(f"<li><code>{html.escape(url)}</code></li>" for url in urls) or (
+        addresses = local_ipv4_addresses()
+        url_lines = "".join(
+            f"<li>IP: <code>{html.escape(address)}</code>, port: <code>{status['http_port']}</code></li>"
+            for address in addresses
+        ) or (
             "<li><em>no LAN address detected</em></li>"
         )
         monitor_ready = "yes" if status["monitor_ready"] else "warming up"
@@ -821,23 +864,24 @@ li {{ margin: 0.25rem 0; }}
 <h1>ESP32-P4 PC Agent</h1>
 <p>Status: <strong>running</strong>. Monitor: <strong>{monitor_ready}</strong>
 ({status['monitor_age_s'] if status['monitor_age_s'] is not None else '-'} s old).
-DeepSeek key: <strong>{key_state}</strong>. ASR: <strong>{html.escape(str(status['asr']))}</strong>.</p>
-<h2>Device URL</h2>
-<p>Open <em>AI 语音助手 → 设置 → API 地址</em> and enter one of these:</p>
+DeepSeek key: <strong>{key_state}</strong>. ASR: <strong>{html.escape(str(status['asr']))}</strong>.
+Model: <strong>{html.escape(str(status['model']))}</strong>.</p>
+<h2>Device IP and port</h2>
+<p>Open <em>AI 语音助手 → 设置</em> (or the System Monitor's 设置 button) and enter
+the IP and port of one of these:</p>
 <ul>{url_lines}</ul>
-<p>The API Key can stay empty. The same address is used by the System Monitor
-after the AI app saves it.</p>
+<p>The board only stores the server IP/port. The model, API key, ASR backend and
+optional system prompt are configured here on the PC.</p>
 <h2>Endpoints</h2>
 <ul>
 <li><code>GET /monitor</code> — PC health JSON for the System Monitor</li>
+<li><code>GET /v1/config</code> — model/ASR settings currently served</li>
 <li><code>POST /v1/tools/asr</code> — WAV speech recognition</li>
 <li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy</li>
 </ul>
 <h2>Notes</h2>
 <p>If the board cannot connect, allow Python through Windows Firewall on the
-private network (TCP port {status['http_port']}), or run this script with
-<code>--token &lt;short-token&gt;</code> and put that token in the device's API Key
-field.</p>
+private network (TCP port {status['http_port']}).</p>
 </body></html>"""
         self._send_bytes(200, body.encode("utf-8"), "text/html; charset=utf-8")
 
@@ -978,6 +1022,16 @@ def main() -> None:
         help="upstream AI base URL (DeepSeek by default)",
     )
     parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="model name used for chat completions (server-side, not on the board)",
+    )
+    parser.add_argument(
+        "--system-prompt",
+        default="",
+        help="optional extra system prompt appended on the PC; empty keeps only the board prompt",
+    )
+    parser.add_argument(
         "--api-key",
         default="",
         help="DeepSeek API key; can also use DEEPSEEK_API_KEY or deepseek_key.txt",
@@ -986,11 +1040,6 @@ def main() -> None:
         "--api-key-file",
         default="",
         help="file with the DeepSeek API key (default: deepseek_key.txt next to this script)",
-    )
-    parser.add_argument(
-        "--token",
-        default="",
-        help="optional short token the board must put in its API Key field",
     )
     parser.add_argument(
         "--asr",
@@ -1052,19 +1101,19 @@ def main() -> None:
 
     print("ESP32-P4 PC agent")
     print(f"  HTTP: 0.0.0.0:{args.http_port}  (monitor + AI relay)")
-    print(f"  AI upstream: {config.base_url}  (DeepSeek key: "
+    print(f"  AI upstream: {config.base_url}  model={config.model}  (DeepSeek key: "
           f"{'configured' if api_key else 'NOT configured'})")
     print(f"  ASR: {config.asr_mode} -> {local_asr.describe() if args.asr != 'deepseek' else 'deepseek'}")
+    if config.system_prompt:
+        print("  system prompt: extra prompt appended on the PC")
     addresses = local_ipv4_addresses()
     for address in addresses:
-        print(f"  device URL: http://{address}:{args.http_port}")
+        print(f"  device address: {address}  port: {args.http_port}")
     if not addresses:
-        print("  device URL: (no LAN address detected; check the Wi-Fi/Ethernet connection)")
-    print("  On the board: AI 语音助手 > 设置 > API 地址 = the device URL above")
-    print("  API Key can stay empty unless --token was used")
+        print("  device address: (no LAN address detected; check the Wi-Fi/Ethernet connection)")
+    print("  On the board: AI 语音助手 > 设置 > 服务器 IP/端口 = the address above")
+    print("  The board only needs IP + port; model/key/ASR are configured here")
     print(f"  Windows firewall: allow Python on private networks (TCP {args.http_port})")
-    if not args.token:
-        print("  Tip: add --token <short-token> to stop other LAN devices using your key")
 
     sock = None
     target = (args.host, args.port)

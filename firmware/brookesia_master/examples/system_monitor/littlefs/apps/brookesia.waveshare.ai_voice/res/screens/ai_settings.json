@@ -109,7 +109,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "AI 设置"
+                                "text": "服务器设置"
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
@@ -151,11 +151,11 @@
                     "children": [
                         {
                             "type": "button",
-                            "id": "model",
+                            "id": "server_host",
                             "events": [
                                 {
                                     "type": "clicked",
-                                    "action": "ai.edit.model"
+                                    "action": "ai.edit.server_host"
                                 }
                             ],
                             "style": {
@@ -184,7 +184,7 @@
                                         "clickable": false
                                     },
                                     "labelProps": {
-                                        "text": "模型"
+                                        "text": "服务器 IP"
                                     },
                                     "style": {
                                         "textColor": "#8fa3bf",
@@ -232,7 +232,7 @@
                                                 "fontSize": "${constant.ai.font.rowValue}"
                                             },
                                             "bindings": {
-                                                "labelProps.text": "ai_model_value"
+                                                "labelProps.text": "ai_server_host_value"
                                             },
                                             "placement": {
                                                 "mode": "flow",
@@ -246,11 +246,11 @@
                         },
                         {
                             "type": "button",
-                            "id": "api_key",
+                            "id": "server_port",
                             "events": [
                                 {
                                     "type": "clicked",
-                                    "action": "ai.edit.api_key"
+                                    "action": "ai.edit.server_port"
                                 }
                             ],
                             "style": {
@@ -279,7 +279,7 @@
                                         "clickable": false
                                     },
                                     "labelProps": {
-                                        "text": "API Key"
+                                        "text": "端口"
                                     },
                                     "style": {
                                         "textColor": "#8fa3bf",
@@ -327,197 +327,7 @@
                                                 "fontSize": "${constant.ai.font.rowValue}"
                                             },
                                             "bindings": {
-                                                "labelProps.text": "ai_api_key_value"
-                                            },
-                                            "placement": {
-                                                "mode": "flow",
-                                                "width": "wrap",
-                                                "height": "wrap"
-                                            }
-                                        }
-                                    ]
-                                }
-                            ]
-                        },
-                        {
-                            "type": "button",
-                            "id": "base_url",
-                            "events": [
-                                {
-                                    "type": "clicked",
-                                    "action": "ai.edit.base_url"
-                                }
-                            ],
-                            "style": {
-                                "bgColor": "#111c30",
-                                "radius": "${constant.ai.layout.rowRadius}",
-                                "borderWidth": "0dp",
-                                "padding": "${constant.ai.layout.rowPadding}"
-                            },
-                            "layout": {
-                                "type": "flex",
-                                "flexFlow": "row",
-                                "mainAlign": "start",
-                                "crossAlign": "center",
-                                "gap": "16dp"
-                            },
-                            "placement": {
-                                "mode": "flow",
-                                "width": "match",
-                                "height": "${constant.ai.layout.rowHeight}"
-                            },
-                            "children": [
-                                {
-                                    "type": "label",
-                                    "id": "title",
-                                    "commonProps": {
-                                        "clickable": false
-                                    },
-                                    "labelProps": {
-                                        "text": "API 地址"
-                                    },
-                                    "style": {
-                                        "textColor": "#8fa3bf",
-                                        "fontSize": "${constant.ai.font.rowTitle}"
-                                    },
-                                    "placement": {
-                                        "mode": "flow",
-                                        "width": "wrap",
-                                        "height": "wrap"
-                                    }
-                                },
-                                {
-                                    "type": "container",
-                                    "id": "value_box",
-                                    "commonProps": {
-                                        "clickable": false
-                                    },
-                                    "layout": {
-                                        "type": "flex",
-                                        "flexFlow": "row",
-                                        "mainAlign": "end",
-                                        "crossAlign": "center"
-                                    },
-                                    "style": {
-                                        "padding": "0dp"
-                                    },
-                                    "placement": {
-                                        "mode": "flow",
-                                        "width": "wrap",
-                                        "height": "match",
-                                        "flexGrow": 1
-                                    },
-                                    "children": [
-                                        {
-                                            "type": "label",
-                                            "id": "value",
-                                            "commonProps": {
-                                                "clickable": false
-                                            },
-                                            "labelProps": {
-                                                "text": ""
-                                            },
-                                            "style": {
-                                                "textColor": "#f4f7fd",
-                                                "fontSize": "${constant.ai.font.rowValue}"
-                                            },
-                                            "bindings": {
-                                                "labelProps.text": "ai_base_url_value"
-                                            },
-                                            "placement": {
-                                                "mode": "flow",
-                                                "width": "wrap",
-                                                "height": "wrap"
-                                            }
-                                        }
-                                    ]
-                                }
-                            ]
-                        },
-                        {
-                            "type": "button",
-                            "id": "voice",
-                            "events": [
-                                {
-                                    "type": "clicked",
-                                    "action": "ai.edit.voice"
-                                }
-                            ],
-                            "style": {
-                                "bgColor": "#111c30",
-                                "radius": "${constant.ai.layout.rowRadius}",
-                                "borderWidth": "0dp",
-                                "padding": "${constant.ai.layout.rowPadding}"
-                            },
-                            "layout": {
-                                "type": "flex",
-                                "flexFlow": "row",
-                                "mainAlign": "start",
-                                "crossAlign": "center",
-                                "gap": "16dp"
-                            },
-                            "placement": {
-                                "mode": "flow",
-                                "width": "match",
-                                "height": "${constant.ai.layout.rowHeight}"
-                            },
-                            "children": [
-                                {
-                                    "type": "label",
-                                    "id": "title",
-                                    "commonProps": {
-                                        "clickable": false
-                                    },
-                                    "labelProps": {
-                                        "text": "语音"
-                                    },
-                                    "style": {
-                                        "textColor": "#8fa3bf",
-                                        "fontSize": "${constant.ai.font.rowTitle}"
-                                    },
-                                    "placement": {
-                                        "mode": "flow",
-                                        "width": "wrap",
-                                        "height": "wrap"
-                                    }
-                                },
-                                {
-                                    "type": "container",
-                                    "id": "value_box",
-                                    "commonProps": {
-                                        "clickable": false
-                                    },
-                                    "layout": {
-                                        "type": "flex",
-                                        "flexFlow": "row",
-                                        "mainAlign": "end",
-                                        "crossAlign": "center"
-                                    },
-                                    "style": {
-                                        "padding": "0dp"
-                                    },
-                                    "placement": {
-                                        "mode": "flow",
-                                        "width": "wrap",
-                                        "height": "match",
-                                        "flexGrow": 1
-                                    },
-                                    "children": [
-                                        {
-                                            "type": "label",
-                                            "id": "value",
-                                            "commonProps": {
-                                                "clickable": false
-                                            },
-                                            "labelProps": {
-                                                "text": ""
-                                            },
-                                            "style": {
-                                                "textColor": "#f4f7fd",
-                                                "fontSize": "${constant.ai.font.rowValue}"
-                                            },
-                                            "bindings": {
-                                                "labelProps.text": "ai_voice_value"
+                                                "labelProps.text": "ai_server_port_value"
                                             },
                                             "placement": {
                                                 "mode": "flow",
@@ -538,7 +348,7 @@
                         "clickable": false
                     },
                     "labelProps": {
-                        "text": "点击任意一项编辑，修改后自动保存"
+                        "text": "只填电脑 IP 和端口；模型、Key、ASR 在电脑端配置"
                     },
                     "style": {
                         "textColor": "#6b7a90",

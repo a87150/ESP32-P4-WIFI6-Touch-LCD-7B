@@ -13,13 +13,14 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include "driver/temperature_sensor.h"
 #include "esp_http_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "nvs.h"
 
 #include "lwip/sockets.h"
 
@@ -51,13 +52,21 @@ constexpr uint32_t HTTP_TASK_STACK_SIZE = 8 * 1024;
 constexpr UBaseType_t HTTP_TASK_PRIORITY = 4;
 constexpr uint32_t LINK_STALE_MS = 5000;
 
-/* Written by the AI Voice app when the local PC relay is selected. */
-constexpr const char *PC_AGENT_NVS_NAMESPACE = "pc_agent";
-constexpr const char *PC_AGENT_NVS_KEY_BASE_URL = "base_url";
+constexpr const char *PATH_SETTINGS_HOST = "/sysmon_settings/page/card/server_host/value_box/value";
+constexpr const char *PATH_SETTINGS_PORT = "/sysmon_settings/page/card/server_port/value_box/value";
+constexpr const char *PATH_SETTINGS_HINT = "/sysmon_settings/page/hint";
+
+constexpr const char *ACTION_SETTINGS_OPEN = "sysmon.settings.open";
+constexpr const char *ACTION_SETTINGS_CLOSE = "sysmon.settings.close";
+constexpr const char *ACTION_EDIT_HOST = "sysmon.edit.host";
+constexpr const char *ACTION_EDIT_PORT = "sysmon.edit.port";
+
+constexpr const char *FLOW_ACTION_OPEN_SETTINGS = "open_settings";
+constexpr const char *FLOW_ACTION_CLOSE_SETTINGS = "close_settings";
 
 // Absolute paths inside the monitor screen document. Every node id segment is
 // part of the path, so nested cards must be listed explicitly.
-constexpr const char *PATH_LINK_STATE = "/system_monitor/dashboard/header/link_state";
+constexpr const char *PATH_LINK_STATE = "/system_monitor/dashboard/header/header_right/link_state";
 
 constexpr const char *PATH_CPU_ARC = "/system_monitor/dashboard/gauges/cpu_card/cpu_arc";
 constexpr const char *PATH_CPU_VALUE = "/system_monitor/dashboard/gauges/cpu_card/cpu_center/cpu_value";
@@ -210,29 +219,6 @@ void update_snapshot_from_json(const std::vector<char> &buf)
     }
     g_snapshot.has_data = true;
     g_snapshot.last_packet_tick = xTaskGetTickCount();
-}
-
-std::string load_pc_agent_base_url()
-{
-    nvs_handle_t handle;
-    if (nvs_open(PC_AGENT_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
-        return {};
-    }
-    size_t length = 0;
-    if (nvs_get_str(handle, PC_AGENT_NVS_KEY_BASE_URL, nullptr, &length) != ESP_OK || length == 0) {
-        nvs_close(handle);
-        return {};
-    }
-    std::string value(length, '\0');
-    if (nvs_get_str(handle, PC_AGENT_NVS_KEY_BASE_URL, value.data(), &length) != ESP_OK) {
-        nvs_close(handle);
-        return {};
-    }
-    nvs_close(handle);
-    while (!value.empty() && ((value.back() == '\0') || (value.back() == ' '))) {
-        value.pop_back();
-    }
-    return value;
 }
 
 std::string build_monitor_url(const std::string &base_url)
@@ -536,7 +522,11 @@ std::expected<void, std::string> SystemMonitorApp::on_start(system::core::AppCon
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
-    reload_pc_agent_url();
+    context_ = &context;
+    load_settings();
+    subscribe_actions(context);
+    refresh_settings_ui(context);
+
     bool receiver_started = false;
     if (!pc_agent_base_url_.empty()) {
         receiver_started = ensure_http_started(pc_agent_base_url_);
@@ -565,6 +555,10 @@ std::expected<void, std::string> SystemMonitorApp::on_stop(system::core::AppCont
         // Timer runtime belongs to the context; keep the id for reference only.
         refresh_timer_id_ = system::core::INVALID_TIMER_ID;
     }
+    action_connections_.clear();
+    editing_field_ = EditField::None;
+    keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
+    context_ = nullptr;
     stop_http();
     stop_udp();
     release_temperature_sensor();
@@ -588,29 +582,245 @@ std::expected<void, std::string> SystemMonitorApp::on_resume(system::core::AppCo
 {
     paused_ = false;
     last_alarm_tick_ = 0;
+    context_ = &context;
 
-    /* The address may have been changed in the AI app while this app was in the
-     * background; restart the receiver only when it actually changed. */
-    const std::string previous = pc_agent_base_url_;
-    reload_pc_agent_url();
-    if (pc_agent_base_url_ != previous) {
-        stop_http();
-        stop_udp();
-        bool started = false;
-        if (!pc_agent_base_url_.empty()) {
-            started = ensure_http_started(pc_agent_base_url_);
-        }
-        if (!started) {
-            (void)ensure_udp_started();
-        }
+    /* The address is shared with the AI app; it may have been edited while this
+     * app was in the background. */
+    const auto previous = server_;
+    load_settings();
+    if ((server_.host != previous.host) || (server_.port != previous.port)) {
+        apply_server();
     }
+    refresh_settings_ui(context);
 
     return on_timer(context, refresh_timer_id_, REFRESH_TIMER_NAME);
 }
 
-void SystemMonitorApp::reload_pc_agent_url()
+void SystemMonitorApp::load_settings()
 {
-    pc_agent_base_url_ = load_pc_agent_base_url();
+    server_ = {};
+    if (!server_config::load(server_)) {
+        server_ = {};
+        pc_agent_base_url_.clear();
+        return;
+    }
+    pc_agent_base_url_ = server_config::base_url(server_);
+}
+
+void SystemMonitorApp::save_settings() const
+{
+    if (!server_config::save(server_)) {
+        BROOKESIA_LOGW("SystemMonitor: failed to save the server address");
+    }
+}
+
+bool SystemMonitorApp::has_server() const
+{
+    return server_.valid();
+}
+
+void SystemMonitorApp::apply_server()
+{
+    stop_http();
+    stop_udp();
+    pc_agent_base_url_ = server_config::base_url(server_);
+    bool started = false;
+    if (!pc_agent_base_url_.empty()) {
+        started = ensure_http_started(pc_agent_base_url_);
+    }
+    if (!started) {
+        (void)ensure_udp_started();
+    }
+}
+
+void SystemMonitorApp::subscribe_actions(system::core::AppContext &context)
+{
+    action_connections_.clear();
+    std::vector<system::core::GuiActionHandlerSubscription> subscriptions;
+    subscriptions.push_back({
+        .action = ACTION_SETTINGS_OPEN,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                open_settings(*context_);
+            }
+        },
+    });
+    subscriptions.push_back({
+        .action = ACTION_SETTINGS_CLOSE,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                close_settings(*context_);
+            }
+        },
+    });
+    subscriptions.push_back({
+        .action = ACTION_EDIT_HOST,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                edit_field(*context_, EditField::Host);
+            }
+        },
+    });
+    subscriptions.push_back({
+        .action = ACTION_EDIT_PORT,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                edit_field(*context_, EditField::Port);
+            }
+        },
+    });
+    action_connections_ = context.gui().subscribe_actions(subscriptions);
+    if (action_connections_.empty()) {
+        BROOKESIA_LOGW("SystemMonitor: failed to subscribe settings actions");
+    }
+}
+
+void SystemMonitorApp::open_settings(system::core::AppContext &context)
+{
+    refresh_settings_ui(context);
+    auto result = context.gui().trigger_screen_flow(MONITOR_FLOW_ID, FLOW_ACTION_OPEN_SETTINGS);
+    if (!result) {
+        BROOKESIA_LOGW("SystemMonitor: failed to open settings: %1%", result.error());
+    } else {
+        refresh_settings_ui(context);
+    }
+}
+
+void SystemMonitorApp::close_settings(system::core::AppContext &context)
+{
+    auto result = context.gui().trigger_screen_flow(MONITOR_FLOW_ID, FLOW_ACTION_CLOSE_SETTINGS);
+    if (!result) {
+        BROOKESIA_LOGW("SystemMonitor: failed to close settings: %1%", result.error());
+    }
+    const auto previous = server_;
+    load_settings();
+    if ((server_.host != previous.host) || (server_.port != previous.port)) {
+        apply_server();
+    }
+    refresh_settings_ui(context);
+}
+
+void SystemMonitorApp::edit_field(system::core::AppContext &context, EditField field)
+{
+    if (keyboard_request_id_ != system::core::INVALID_KEYBOARD_REQUEST_ID) {
+        return;
+    }
+
+    system::core::KeyboardRequestOptions options;
+    switch (field) {
+    case EditField::Host:
+        options.title = "服务器 IP";
+        options.initial_text = server_.host;
+        options.max_length = 64;
+        break;
+    case EditField::Port:
+        options.title = "端口";
+        options.initial_text = std::to_string(server_.port);
+        options.max_length = 5;
+        break;
+    default:
+        return;
+    }
+    options.placeholder = "请输入";
+    options.mode = "text";
+    options.allowed_modes = {"text", "upper", "number", "special"};
+
+    editing_field_ = field;
+    auto request = context.system_service().show_keyboard(
+                       std::move(options), [this](const system::core::KeyboardResult & result) {
+        handle_keyboard_result(result);
+    }
+                   );
+    if (!request) {
+        editing_field_ = EditField::None;
+        BROOKESIA_LOGW("SystemMonitor: failed to show keyboard: %1%", request.error());
+        return;
+    }
+    keyboard_request_id_ = *request;
+}
+
+void SystemMonitorApp::handle_keyboard_result(const system::core::KeyboardResult &result)
+{
+    if ((keyboard_request_id_ == system::core::INVALID_KEYBOARD_REQUEST_ID) ||
+            (result.request_id != keyboard_request_id_)) {
+        return;
+    }
+    keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
+    const auto field = editing_field_;
+    editing_field_ = EditField::None;
+    if (!result.confirmed) {
+        return;
+    }
+
+    switch (field) {
+    case EditField::Host: {
+        server_config::ServerConfig parsed;
+        if (!server_config::parse_address(result.text, parsed, server_.port)) {
+            if (context_ != nullptr) {
+                (void)context_->gui().set_binding_value(
+                    PATH_SETTINGS_HINT, "sysmon_settings_hint",
+                    "IP 格式不正确，例如 192.168.5.10 或 192.168.5.10:8787"
+                );
+            }
+            return;
+        }
+        server_ = std::move(parsed);
+        break;
+    }
+    case EditField::Port: {
+        const std::string &text = result.text;
+        int value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        if ((parsed.ec != std::errc()) || (parsed.ptr != text.data() + text.size()) ||
+                (value <= 0) || (value > 65535)) {
+            if (context_ != nullptr) {
+                (void)context_->gui().set_binding_value(
+                    PATH_SETTINGS_HINT, "sysmon_settings_hint", "端口应为 1-65535，例如 8787"
+                );
+            }
+            return;
+        }
+        server_.port = static_cast<uint16_t>(value);
+        break;
+    }
+    default:
+        return;
+    }
+
+    save_settings();
+    apply_server();
+    if (context_ != nullptr) {
+        refresh_settings_ui(*context_);
+    }
+}
+
+void SystemMonitorApp::refresh_settings_ui(system::core::AppContext &context)
+{
+    if (!has_server()) {
+        (void)context.gui().set_binding_value(
+            PATH_SETTINGS_HOST, "sysmon_server_host_value", "未设置"
+        );
+        (void)context.gui().set_binding_value(
+            PATH_SETTINGS_PORT, "sysmon_server_port_value", std::to_string(server_.port)
+        );
+        (void)context.gui().set_binding_value(
+            PATH_SETTINGS_HINT, "sysmon_settings_hint",
+            "填写电脑 IP 和端口；AI 对话与系统监控共用此地址"
+        );
+        return;
+    }
+
+    (void)context.gui().set_binding_value(
+        PATH_SETTINGS_HOST, "sysmon_server_host_value", server_.host
+    );
+    (void)context.gui().set_binding_value(
+        PATH_SETTINGS_PORT, "sysmon_server_port_value", std::to_string(server_.port)
+    );
+    (void)context.gui().set_binding_value(
+        PATH_SETTINGS_HINT, "sysmon_settings_hint",
+        "当前：" + server_config::base_url(server_) +
+        "\n模型、Key、ASR 在电脑端配置；AI 对话共用此地址"
+    );
 }
 
 bool SystemMonitorApp::ensure_http_started(const std::string &base_url)
