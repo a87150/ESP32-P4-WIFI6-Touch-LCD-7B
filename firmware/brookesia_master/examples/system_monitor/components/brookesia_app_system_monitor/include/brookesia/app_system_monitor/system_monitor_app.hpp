@@ -19,8 +19,7 @@ namespace esp_brookesia::app::system_monitor {
 /**
  * @brief Live PC health dashboard fed by the PC agent.
  *
- * The board polls the same LAN agent as the AI Voice app (HTTP /monitor). When
- * no agent address has been saved yet it keeps the legacy UDP receiver.
+ * The board polls the same LAN agent as the AI Voice app over HTTP (/monitor).
  */
 class SystemMonitorApp final: public system::core::IApp {
 public:

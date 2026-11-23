@@ -29,12 +29,12 @@ class Client;
 using DeepseekInfo = service::helper::Deepseek::Info;
 
 /**
- * @brief Turn-based DeepSeek voice agent with local esp-tts playback.
+ * @brief Turn-based DeepSeek voice agent with PC-side TTS playback.
  *
- * The on-board AFE wake-word engine gates the microphone. After the wake word
- * the agent records PCM, detects end of speech locally, uploads a WAV to the
- * DeepSeek ASR endpoint, runs a tool-enabled chat completion, and speaks the
- * reply with the local Chinese esp-tts voice.
+ * The board is a thin audio/UI shell: it records locally, uploads the WAV to
+ * the PC agent for ASR, runs the tool-enabled chat completion through the PC
+ * proxy, and asks the PC to synthesize the reply. Wake-word detection is done
+ * from the ASR transcript, so no local WakeNet model is required.
  */
 class Deepseek: public Base {
 public:
@@ -76,7 +76,7 @@ public:
                 .frame_duration = 60,
             },
             .fetch_data_size = 2048,
-            .enable_afe = true,
+            .enable_afe = false,
             .afe_wake_start_timeout_ms = 20000,
             .afe_wake_end_timeout_ms = 8000,
         },
@@ -168,6 +168,7 @@ private:
     void begin_recording();
     void finalize_recording();
     void process_utterance();
+    void maybe_start_follow_up();
     void play_tts(const std::string &text);
     void reset_recording_state();
     std::shared_ptr<deepseek::Client> get_client();
@@ -183,9 +184,20 @@ private:
     std::atomic<bool> recording_{false};
     std::atomic<bool> interrupt_{false};
     std::atomic<bool> worker_busy_{false};
+    /* After the first wake word, keep opening the microphone for follow-up
+     * turns until the user stops speaking for the no-speech timeout. */
+    std::atomic<bool> conversation_active_{false};
+    /* The microphone always runs. Until the ASR transcript contains the wake
+     * phrase, unrelated speech is ignored. */
+    std::atomic<bool> awaiting_wake_{true};
+    /* True when the current recording is an automatically started follow-up
+     * turn. AFE WakeEnd belongs to the original wake word and must not cut
+     * this turn short. */
+    std::atomic<bool> follow_up_turn_{false};
 
     uint8_t *pcm_buffer_ = nullptr;
     size_t pcm_length_ = 0;
+    size_t pcm_start_ = 0;
     uint32_t record_ms_ = 0;
     uint32_t speech_ms_ = 0;
     uint32_t silence_ms_ = 0;

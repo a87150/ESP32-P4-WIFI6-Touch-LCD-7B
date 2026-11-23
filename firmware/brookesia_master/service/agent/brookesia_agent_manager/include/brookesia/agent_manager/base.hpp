@@ -305,6 +305,21 @@ protected:
 
     void trigger_general_event(GeneralEvent event);
 
+    /* Clear a stable general-event bit so the matching action can be triggered
+     * again. Used by agents that need a repeated manual wake-up path. */
+    void clear_general_event(GeneralEvent event)
+    {
+        update_general_event_state_bit(event, false);
+    }
+
+    /* Clear a running-action bit. Needed because Stop does not emit a terminal
+     * event, so a stale Stop bit otherwise makes is_listening_disabled() true
+     * forever after the app is closed and reopened. */
+    void clear_general_action(GeneralAction action)
+    {
+        update_general_action_state_bit(action, false);
+    }
+
     bool feed_audio_decoder_data(const uint8_t *data, size_t data_size);
 
     bool is_general_action_running(GeneralAction action);

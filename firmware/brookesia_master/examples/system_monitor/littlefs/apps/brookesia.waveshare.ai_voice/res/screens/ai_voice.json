@@ -209,7 +209,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "说「Hi ESP」唤醒，然后直接说话"
+                                "text": "直接说话即可，我会持续聆听"
                             },
                             "style": {
                                 "textColor": "#6b7a90",

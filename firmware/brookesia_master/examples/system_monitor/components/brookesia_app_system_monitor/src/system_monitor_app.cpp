@@ -100,7 +100,7 @@ std::atomic<bool> g_http_running{false};
 TaskHandle_t g_http_task = nullptr;
 std::string g_http_monitor_url;
 std::mutex g_source_mutex;
-std::string g_source_label = "UDP :9999";
+std::string g_source_label;
 
 // Locate a quoted "key" and return a pointer to the first byte of its value.
 // Matching the closing quote avoids accidental hits such as "cpu" inside
@@ -571,9 +571,8 @@ std::expected<void, std::string> SystemMonitorApp::on_stop(system::core::AppCont
 
 std::expected<void, std::string> SystemMonitorApp::on_pause(system::core::AppContext &)
 {
-    // Keep the receiver (HTTP or UDP) running while paused so the snapshot stays
-    // warm, but stop painting the hidden GUI (and stop the alarm beeps) until we
-    // come back.
+    // Keep the HTTP receiver running while paused so the snapshot stays warm, but
+    // stop painting the hidden GUI (and stop the alarm beeps) until we come back.
     paused_ = true;
     return {};
 }
@@ -880,7 +879,7 @@ bool SystemMonitorApp::ensure_udp_started()
         return true;
     }
     g_udp_quit = false;
-    set_source_label("UDP :9999");
+    set_source_label("");
     {
         BROOKESIA_THREAD_CONFIG_GUARD({
             .stack_size = UDP_TASK_STACK_SIZE,
@@ -1024,7 +1023,11 @@ std::expected<void, std::string> SystemMonitorApp::on_timer(
     const std::string source = get_source_label();
 
     if (!link_fresh) {
-        set_text(PATH_LINK_STATE, "WAITING FOR PC AGENT  " + source);
+        std::string link_state = "WAITING FOR PC AGENT";
+        if (!source.empty()) {
+            link_state += "  " + source;
+        }
+        set_text(PATH_LINK_STATE, link_state);
         set_arc(PATH_CPU_ARC, 0);
         set_arc(PATH_MEM_ARC, 0);
         set_arc(PATH_DISK_ARC, 0);

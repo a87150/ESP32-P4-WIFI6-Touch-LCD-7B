@@ -13,7 +13,7 @@ dependencies:
     version: "0.8.*"
     override_path: ../../../hal/brookesia_hal_boards
 
-  # Services (minimal set for the system shell + WiFi for the UDP link)
+  # Services (minimal set for the system shell + WiFi link)
   espressif/brookesia_service_device:
     version: "0.8.*"
     override_path: ../../../service/system/brookesia_service_device

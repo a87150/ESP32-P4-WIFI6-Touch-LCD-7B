@@ -24,24 +24,25 @@ devices:
         frequency: 400000
 
   - name: audio_adc
-    chip: es8311  # Codec chip (ES8311)
+    chip: es7210  # Onboard echo-cancellation ADC (dual microphones)
     type: audio_codec
     version: default
     config:
       # ADC Configuration (for audio input)
       adc_enabled: true
-      adc_max_channel: 2            # ES8311 support 1 ADC channel and 1 DAC echo channel, default:ADCL + DACR, refer 8311 datasheet REG44 `ADCDAT_SEL`
-      adc_channel_mask: "11"        # Enable both left and right channels
-      adc_channel_labels: [RE, FC]  # DAC reference and ADC microphone
+      adc_max_channel: 2            # The board has two microphones connected to ES7210
+      adc_channel_mask: "0011"      # Enable MIC1 and MIC2 (dual microphones)
+      adc_channel_labels: ['NA', 'NA', 'FR', 'FL']  # MSB ~ LSB
+      adc_init_gain: 24             # dB, matches the vendor microphone example
 
     # Peripheral configuration
     peripherals:
       # I2S interface for audio input
       - name: i2s_audio_in
 
-      # I2C interface for codec control
+      # I2C interface for codec control (ES7210 default 8-bit address)
       - name: i2c_master
-        address: 0x30
+        address: 0x80
         frequency: 400000
 
   - name: fs_sdcard

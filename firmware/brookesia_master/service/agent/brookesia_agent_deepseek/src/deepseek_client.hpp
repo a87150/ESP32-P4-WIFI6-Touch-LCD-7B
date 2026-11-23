@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <vector>
 
 namespace esp_brookesia::agent::deepseek {
 
@@ -31,6 +32,11 @@ public:
      */
     bool chat(const std::string &user_text, std::string &reply, std::string &error);
 
+    /**
+     * @brief Synthesize a reply on the PC and return 16 kHz mono 16-bit PCM.
+     */
+    bool synthesize(const std::string &text, std::vector<uint8_t> &pcm, std::string &error);
+
     void clear_history();
 
 private:
@@ -41,6 +47,7 @@ private:
 
     std::string asr_url() const;
     std::string chat_url() const;
+    std::string tts_url() const;
 
     std::string base_url_;
     std::string api_key_;

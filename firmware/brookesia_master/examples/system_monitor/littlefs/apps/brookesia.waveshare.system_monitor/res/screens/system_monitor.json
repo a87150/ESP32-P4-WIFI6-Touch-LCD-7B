@@ -87,7 +87,7 @@
                                         "fontSize": "${constant.sysmon.font.status}"
                                     },
                                     "labelProps": {
-                                        "text": "WAITING FOR PC AGENT    UDP :9999"
+                                        "text": "WAITING FOR PC AGENT"
                                     },
                                     "placement": {
                                         "mode": "relative",
@@ -915,7 +915,7 @@
                                         "fontSize": "${constant.sysmon.font.name}"
                                     },
                                     "labelProps": {
-                                        "text": "UDP :9999  (LAN)"
+                                        "text": "HTTP  /monitor"
                                     },
                                     "placement": {
                                         "mode": "relative",

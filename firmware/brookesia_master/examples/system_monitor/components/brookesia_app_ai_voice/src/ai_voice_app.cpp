@@ -77,7 +77,7 @@ std::string general_state_text(const std::string &state)
         return "休眠中…";
     }
     if (state == "Slept") {
-        return "等待唤醒（Hi ESP）";
+        return "已休眠";
     }
     if (state == "WakingUp") {
         return "唤醒中…";
@@ -90,7 +90,7 @@ std::string general_state_text(const std::string &state)
 
 const char *provider_hint_text()
 {
-    return "本机服务器（DeepSeek），本地语音合成；说「Hi ESP」唤醒";
+    return "电脑端 DeepSeek + PC 语音合成；直接说话即可";
 }
 
 } // namespace
@@ -191,7 +191,7 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         open_settings(context);
     } else {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」开始说话"
+            PATH_AGENT_TEXT, "ai_agent_text", "请直接说话，我会持续聆听"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -368,7 +368,6 @@ void AiVoiceApp::subscribe_actions(system::core::AppContext &context)
             }
         },
     });
-
     action_connections_ = context.gui().subscribe_actions(subscriptions);
     if (action_connections_.empty()) {
         BROOKESIA_LOGW("Failed to subscribe AI app actions");
@@ -560,7 +559,7 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
 
     if (has_server() && !conversation_started_ && !restart_pending_) {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」开始说话"
+            PATH_AGENT_TEXT, "ai_agent_text", "请直接说话，我会持续聆听"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -703,7 +702,7 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
     } else if (listening_) {
         text = "聆听中";
     } else if (state == "Started") {
-        text = "待唤醒（Hi ESP）";
+        text = "准备聆听";
     } else {
         text = general_state_text(state);
     }

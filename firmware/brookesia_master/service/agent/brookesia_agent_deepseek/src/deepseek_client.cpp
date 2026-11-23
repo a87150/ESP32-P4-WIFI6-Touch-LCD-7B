@@ -28,7 +28,8 @@ constexpr size_t MAX_HISTORY_MESSAGES = 8;
 
 constexpr const char *SYSTEM_PROMPT =
     "你是运行在 ESP32-P4 触屏设备上的语音助手。"
-    "请用简短、自然、口语化的中文回答，不要使用 Markdown、列表、代码块或表情符号。"
+    "请用简短、自然、口语化的中文回答，尽量控制在两句话以内，"
+    "不要使用 Markdown、列表、代码块或表情符号。"
     "当用户要求打开应用、调节音量或调节屏幕亮度时，必须调用相应的工具，不要只描述操作。"
     "工具执行成功后，用一句话确认结果。";
 
@@ -62,6 +63,14 @@ void write_le32(uint8_t *out, uint32_t value)
     out[1] = static_cast<uint8_t>((value >> 8) & 0xff);
     out[2] = static_cast<uint8_t>((value >> 16) & 0xff);
     out[3] = static_cast<uint8_t>((value >> 24) & 0xff);
+}
+
+uint32_t read_le32(const uint8_t *in)
+{
+    return static_cast<uint32_t>(in[0]) |
+           (static_cast<uint32_t>(in[1]) << 8) |
+           (static_cast<uint32_t>(in[2]) << 16) |
+           (static_cast<uint32_t>(in[3]) << 24);
 }
 
 void write_wav_header(uint8_t *out, uint32_t data_size)
@@ -178,6 +187,11 @@ std::string Client::chat_url() const
     return v1_url(base_url_, "/chat/completions");
 }
 
+std::string Client::tts_url() const
+{
+    return v1_url(base_url_, "/tts");
+}
+
 void Client::clear_history()
 {
     history_.clear();
@@ -234,14 +248,73 @@ bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, 
     cJSON_Delete(root);
     if (text.empty()) {
         error = "ASR response has no text";
+        if (!response.empty()) {
+            error += ": " + response.substr(0, 200);
+        }
         return false;
     }
     return true;
 }
 
-bool Client::chat(const std::string &user_text, std::string &reply, std::string &error)
+bool Client::synthesize(const std::string &text, std::vector<uint8_t> &pcm, std::string &error)
 {
-    reply.clear();
+    pcm.clear();
+    if (text.empty()) {
+        error = "empty TTS text";
+        return false;
+    }
+
+    cJSON *request = cJSON_CreateObject();
+    if (request == nullptr) {
+        error = "out of memory for TTS request";
+        return false;
+    }
+    cJSON_AddStringToObject(request, "text", text.c_str());
+    char *body = cJSON_PrintUnformatted(request);
+    cJSON_Delete(request);
+    if (body == nullptr) {
+        error = "failed to encode TTS request";
+        return false;
+    }
+
+    std::string response;
+    const bool ok = http_post(
+                        tts_url(), api_key_, "application/json", body, strlen(body), response, error
+                    );
+    cJSON_free(body);
+    if (!ok) {
+        return false;
+    }
+
+    const auto *bytes = reinterpret_cast<const uint8_t *>(response.data());
+    if ((response.size() < 12) || (memcmp(bytes, "RIFF", 4) != 0) ||
+            (memcmp(bytes + 8, "WAVE", 4) != 0)) {
+        error = "TTS response is not a WAV";
+        return false;
+    }
+
+    /* SAPI writes an 18-byte fmt chunk, so the data chunk is not always at
+     * offset 44. Walk the chunk list instead of assuming the local header. */
+    size_t offset = 12;
+    while (offset + 8 <= response.size()) {
+        const uint32_t chunk_size = read_le32(bytes + offset + 4);
+        if (memcmp(bytes + offset, "data", 4) == 0) {
+            if ((chunk_size == 0) || (offset + 8 + chunk_size > response.size())) {
+                error = "TTS WAV has an invalid data chunk";
+                return false;
+            }
+            pcm.assign(bytes + offset + 8, bytes + offset + 8 + chunk_size);
+            return true;
+        }
+        offset += 8 + chunk_size + (chunk_size & 1);
+    }
+
+    error = "TTS WAV has no data chunk";
+    return false;
+}
+
+bool Client::chat(const std::string &user_text, std::string &reply, std::string &error)
+{    reply.clear();
     if (user_text.empty()) {
         error = "empty transcript";
         return false;

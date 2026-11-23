@@ -7,11 +7,11 @@ address (for example ``http://192.168.1.10:8787``):
 * ``GET  /monitor``             - live PC health snapshot (JSON)
 * ``POST /v1/chat/completions`` - DeepSeek chat proxy; the real API key stays here
 * ``POST /v1/tools/asr``        - speech recognition (local Whisper or DeepSeek)
+* ``POST /v1/tts``              - Windows SAPI text-to-speech (16 kHz WAV)
 * ``GET  /``                    - status page with the exact URL to type on the board
 
-The old UDP broadcast is still enabled by default for the current System
-Monitor firmware. Once the board's System Monitor has the shared PC address it
-polls ``/monitor`` instead.
+Once the board has the shared PC address, the System Monitor polls
+``/monitor``.
 
 DeepSeek key (pick one):
     set DEEPSEEK_API_KEY=sk-...
@@ -52,6 +52,7 @@ import html
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -74,7 +75,9 @@ LHM_DEFAULT_URL = "http://127.0.0.1:8085/data.json"
 DEFAULT_HTTP_PORT = 8787
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_TTS_VOICE = "Microsoft Huihui Desktop"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
+MAX_TTS_CHARS = 500
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
 # ordered from "most representative" to "nice fallback".
@@ -486,6 +489,93 @@ def extract_wav(body: bytes) -> bytes | None:
     return body[start:end]
 
 
+def synthesize_wav(text: str, voice: str = DEFAULT_TTS_VOICE) -> bytes:
+    """Synthesize Chinese text to 16 kHz mono 16-bit WAV with Windows SAPI.
+
+    The board only plays PCM, so the sample rate/channel layout is fixed here
+    rather than relying on the installed voice's default output format.
+    """
+    text = text.strip()
+    if not text:
+        raise ValueError("empty TTS text")
+    if len(text) > MAX_TTS_CHARS:
+        text = text[:MAX_TTS_CHARS]
+    if sys.platform != "win32":
+        raise RuntimeError("Windows SAPI TTS is only available on Windows")
+
+    powershell = shutil.which("powershell") or shutil.which("pwsh")
+    if not powershell:
+        raise RuntimeError("PowerShell is not available for Windows SAPI TTS")
+
+    script = r"""param(
+    [Parameter(Mandatory=$true)][string]$TextFile,
+    [Parameter(Mandatory=$true)][string]$WavFile,
+    [string]$Voice = ""
+)
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Speech
+$text = [System.IO.File]::ReadAllText($TextFile, [System.Text.Encoding]::UTF8)
+if ([string]::IsNullOrWhiteSpace($text)) { throw "empty text" }
+$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {
+    if ($Voice -ne "") {
+        try { $synth.SelectVoice($Voice) } catch { }
+    }
+    $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+    $synth.SetOutputToWaveFile($WavFile, $format)
+    $synth.Speak($text)
+} finally {
+    $synth.Dispose()
+}
+"""
+
+    with tempfile.TemporaryDirectory(prefix="esp32_tts_") as temp_dir:
+        text_path = os.path.join(temp_dir, "text.txt")
+        wav_path = os.path.join(temp_dir, "reply.wav")
+        script_path = os.path.join(temp_dir, "tts.ps1")
+        Path(text_path).write_text(text, encoding="utf-8")
+        Path(script_path).write_text(script, encoding="utf-8")
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            result = subprocess.run(
+                [
+                    powershell,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    script_path,
+                    "-TextFile",
+                    text_path,
+                    "-WavFile",
+                    wav_path,
+                    "-Voice",
+                    voice or "",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                creationflags=creationflags,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Windows SAPI TTS timed out") from exc
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise RuntimeError(f"Windows SAPI TTS failed: {detail[:300]}")
+        wav = Path(wav_path).read_bytes()
+        if (
+            len(wav) <= 44
+            or not wav.startswith(b"RIFF")
+            or wav[8:12] != b"WAVE"
+            or int.from_bytes(wav[40:44], "little") <= 0
+        ):
+            raise RuntimeError("Windows SAPI TTS produced no audio")
+        return wav
+
+
 class LocalASR:
     """Optional faster-whisper backend. Falls back to the DeepSeek ASR proxy."""
 
@@ -596,6 +686,7 @@ class AgentConfig:
         self.http_port = args.http_port
         self.model = args.model.strip() or DEFAULT_MODEL
         self.system_prompt = args.system_prompt.strip()
+        self.tts_voice = args.tts_voice.strip()
 
 
 class AgentHTTPServer(ThreadingHTTPServer):
@@ -679,6 +770,8 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             else "deepseek",
             "model": self.config.model,
             "system_prompt": bool(self.config.system_prompt),
+            "tts": "windows-sapi",
+            "tts_voice": self.config.tts_voice or DEFAULT_TTS_VOICE,
             "http_port": self.config.http_port,
             "base_url": self.config.base_url,
         }
@@ -689,9 +782,11 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             "model": self.config.model,
             "asr": self.config.local_asr.describe() if self.config.asr_mode != "deepseek"
             else "deepseek",
-            "voice": "xiaole",
+            "voice": self.config.tts_voice or DEFAULT_TTS_VOICE,
+            "tts": "windows-sapi",
             "chat_path": "/v1/chat/completions",
             "asr_path": "/v1/tools/asr",
+            "tts_path": "/v1/tts",
         }
 
     def _apply_chat_overrides(self, body: bytes) -> bytes:
@@ -761,10 +856,45 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         if path == "/v1/tools/asr":
             self._handle_asr(path, body)
             return
+        if path == "/v1/tts":
+            self._handle_tts(body)
+            return
         if path.startswith("/v1/"):
             self._handle_proxy(path, body)
             return
         self._send_json(404, {"error": {"message": f"unknown path {path}"}})
+
+    def _handle_tts(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+            if isinstance(payload, str):
+                text = payload
+                voice = self.config.tts_voice
+            elif isinstance(payload, dict):
+                text = str(payload.get("text") or "")
+                voice = str(payload.get("voice") or self.config.tts_voice)
+            else:
+                raise ValueError("expected a JSON object or string")
+        except Exception:
+            # Allow plain text too, which is handy for curl/manual tests.
+            text = body.decode("utf-8", "replace")
+            voice = self.config.tts_voice
+        if not text.strip():
+            self._send_json(400, {"error": {"message": "empty TTS text"}})
+            return
+        try:
+            wav = synthesize_wav(text, voice or DEFAULT_TTS_VOICE)
+        except Exception as exc:
+            print(f"TTS failed: {exc}")
+            self._send_json(500, {"error": {"message": f"TTS failed: {exc}"}})
+            return
+        print(f"TTS [{voice or DEFAULT_TTS_VOICE}]: {text[:80]}")
+        self._send_bytes(
+            200,
+            wav,
+            "audio/wav",
+            {"X-TTS-Voice": voice or DEFAULT_TTS_VOICE},
+        )
 
     def _handle_asr(self, path: str, body: bytes) -> None:
         mode = self.config.asr_mode
@@ -832,6 +962,12 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                 data = response.read()
                 status = response.status
                 response_type = response.headers.get("Content-Type", "application/json")
+            if path.endswith("/tools/asr"):
+                try:
+                    text = json.loads(data.decode("utf-8")).get("text", "")
+                    print(f"ASR [cloud]: {text!r} ({len(body)} bytes sent)")
+                except Exception:
+                    pass
         except urllib.error.HTTPError as exc:
             data = exc.read()
             status = exc.code
@@ -865,6 +1001,7 @@ li {{ margin: 0.25rem 0; }}
 <p>Status: <strong>running</strong>. Monitor: <strong>{monitor_ready}</strong>
 ({status['monitor_age_s'] if status['monitor_age_s'] is not None else '-'} s old).
 DeepSeek key: <strong>{key_state}</strong>. ASR: <strong>{html.escape(str(status['asr']))}</strong>.
+TTS: <strong>{html.escape(str(status['tts_voice']))}</strong>.
 Model: <strong>{html.escape(str(status['model']))}</strong>.</p>
 <h2>Device IP and port</h2>
 <p>Open <em>AI 语音助手 → 设置</em> (or the System Monitor's 设置 button) and enter
@@ -878,6 +1015,7 @@ optional system prompt are configured here on the PC.</p>
 <li><code>GET /v1/config</code> — model/ASR settings currently served</li>
 <li><code>POST /v1/tools/asr</code> — WAV speech recognition</li>
 <li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy</li>
+<li><code>POST /v1/tts</code> — Windows SAPI speech synthesis (16 kHz WAV)</li>
 </ul>
 <h2>Notes</h2>
 <p>If the board cannot connect, allow Python through Windows Firewall on the
@@ -1032,6 +1170,11 @@ def main() -> None:
         help="optional extra system prompt appended on the PC; empty keeps only the board prompt",
     )
     parser.add_argument(
+        "--tts-voice",
+        default=DEFAULT_TTS_VOICE,
+        help="Windows SAPI voice used by POST /v1/tts (default: Microsoft Huihui Desktop)",
+    )
+    parser.add_argument(
         "--api-key",
         default="",
         help="DeepSeek API key; can also use DEEPSEEK_API_KEY or deepseek_key.txt",
@@ -1106,6 +1249,7 @@ def main() -> None:
     print(f"  ASR: {config.asr_mode} -> {local_asr.describe() if args.asr != 'deepseek' else 'deepseek'}")
     if config.system_prompt:
         print("  system prompt: extra prompt appended on the PC")
+    print(f"  TTS: Windows SAPI voice={config.tts_voice or DEFAULT_TTS_VOICE} -> POST /v1/tts")
     addresses = local_ipv4_addresses()
     for address in addresses:
         print(f"  device address: {address}  port: {args.http_port}")

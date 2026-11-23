@@ -196,28 +196,28 @@
                 },
                 "layouts": {
                     "text": [
-                        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
                         ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
-                        [{"text": "ABC", "role": "mode", "mode": "upper", "width": 2}, "z", "x", "c", "v", "b", "n", "m", {"text": ",.?!", "role": "mode", "mode": "special", "width": 2}],
-                        [{"text": "Cancel", "role": "cancel", "width": 2, "image": "${image.icon.cancel}"}, {"text": "Left", "role": "left", "width": 2, "image": "${image.icon.left}"}, {"text": "123", "role": "mode", "mode": "number", "width": 2}, {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, {"text": "Right", "role": "right", "width": 2, "image": "${image.icon.right}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
+                        [{"text": "Shift", "role": "mode", "mode": "upper", "width": 2}, "z", "x", "c", "v", "b", "n", "m", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        [{"text": "123", "role": "mode", "mode": "number", "width": 2}, ",", {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, ".", {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
                     ],
                     "upper": [
-                        ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
                         ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-                        [{"text": "abc", "role": "mode", "mode": "text", "width": 2}, "Z", "X", "C", "V", "B", "N", "M", {"text": ",.?!", "role": "mode", "mode": "special", "width": 2}],
-                        [{"text": "Cancel", "role": "cancel", "width": 2, "image": "${image.icon.cancel}"}, {"text": "Left", "role": "left", "width": 2, "image": "${image.icon.left}"}, {"text": "123", "role": "mode", "mode": "number", "width": 2}, {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, {"text": "Right", "role": "right", "width": 2, "image": "${image.icon.right}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
+                        [{"text": "ABC", "role": "mode", "mode": "text", "width": 2}, "Z", "X", "C", "V", "B", "N", "M", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        [{"text": "123", "role": "mode", "mode": "number", "width": 2}, ",", {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, ".", {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
                     ],
                     "number": [
-                        ["1", "2", "3", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
-                        ["4", "5", "6", {"text": "abc", "role": "mode", "mode": "text", "width": 2}],
-                        ["7", "8", "9", {"text": ",.?!", "role": "mode", "mode": "special", "width": 2}],
-                        [{"text": "Cancel", "role": "cancel", "width": 2, "image": "${image.icon.cancel}"}, {"text": "Left", "role": "left", "image": "${image.icon.left}"}, "0", {"text": "Right", "role": "right", "image": "${image.icon.right}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
+                        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+                        ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
+                        [{"text": "#+=", "role": "mode", "mode": "special", "width": 2}, ".", ",", "?", "!", "'", "{", "}", "[", "]", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        [{"text": "ABC", "role": "mode", "mode": "text", "width": 2}, {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
                     ],
                     "special": [
-                        [{"text": "+", "styleClass": "special"}, {"text": ".", "styleClass": "special"}, {"text": ",", "styleClass": "special"}, {"text": "\"", "styleClass": "special"}, {"text": "<", "styleClass": "special"}, {"text": ">", "styleClass": "special"}, {"text": "=", "styleClass": "special"}, {"text": "$", "styleClass": "special"}, {"text": "[", "styleClass": "special"}, {"text": "]", "styleClass": "special"}],
-                        [{"text": "~", "styleClass": "special"}, {"text": "@", "styleClass": "special"}, {"text": "#", "styleClass": "special"}, {"text": "!", "styleClass": "special"}, {"text": "%", "styleClass": "special"}, {"text": "&", "styleClass": "special"}, {"text": "*", "styleClass": "special"}, {"text": "(", "styleClass": "special"}, {"text": ")", "styleClass": "special"}],
-                        [{"text": "abc", "role": "mode", "mode": "text", "width": 2}, {"text": "'", "styleClass": "special"}, {"text": "/", "styleClass": "special"}, {"text": "-", "styleClass": "special"}, {"text": "_", "styleClass": "special"}, {"text": ":", "styleClass": "special"}, {"text": ";", "styleClass": "special"}, {"text": "?", "styleClass": "special"}],
-                        [{"text": "Cancel", "role": "cancel", "width": 2, "image": "${image.icon.cancel}"}, {"text": "Left", "role": "left", "width": 2, "image": "${image.icon.left}"}, {"text": "123", "role": "mode", "mode": "number", "width": 2}, {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, {"text": "Right", "role": "right", "width": 2, "image": "${image.icon.right}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
+                        ["+", ".", ",", "\"", "<", ">", "=", "$", "[", "]"],
+                        ["~", "@", "#", "!", "%", "&", "*", "(", ")"],
+                        [{"text": "ABC", "role": "mode", "mode": "text", "width": 2}, "'", "/", "-", "_", ":", ";", "?", {"text": "Del", "role": "backspace", "width": 2, "image": "${image.icon.backspace}"}],
+                        [{"text": "123", "role": "mode", "mode": "number", "width": 2}, {"text": "Space", "role": "space", "width": 6, "image": "${image.icon.space}"}, {"text": "OK", "role": "ok", "width": 2, "image": "${image.icon.ok}"}]
                     ]
                 }
             },

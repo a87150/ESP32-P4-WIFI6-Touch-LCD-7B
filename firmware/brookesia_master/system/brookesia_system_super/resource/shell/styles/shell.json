@@ -213,44 +213,44 @@
             "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.surface.pressed}"
+                    "bgColor": "${color.surface.muted}"
                 }
             }
         },
         "shell.keyboardKeySpecial": {
             "bgColor": "${color.surface.base}",
-            "borderColor": "${color.primary.fill}",
+            "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
             "radius": "8dp",
             "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.primary.hover}",
-                    "textColor": "${color.primary.on}"
+                    "bgColor": "${color.surface.muted}"
                 }
             }
         },
         "shell.keyboardKeyMode": {
-            "bgColor": "${color.primary.fill}",
-            "borderColor": "${color.primary.fill}",
+            "bgColor": "${color.surface.muted}",
+            "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
             "radius": "8dp",
-            "textColor": "${color.primary.on}",
+            "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.primary.hover}"
+                    "bgColor": "${color.surface.muted}"
                 }
             }
         },
         "shell.keyboardKeyAction": {
-            "bgColor": "${color.primary.fill}",
-            "borderColor": "${color.primary.fill}",
+            "bgColor": "${color.info.fill}",
+            "borderColor": "${color.info.fill}",
             "borderWidth": "1dp",
             "radius": "8dp",
-            "textColor": "${color.primary.on}",
+            "textColor": "${color.info.on}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.primary.hover}"
+                    "bgColor": "${color.info.fill}",
+                    "textColor": "${color.info.on}"
                 }
             }
         },
