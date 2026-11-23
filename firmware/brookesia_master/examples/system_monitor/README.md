@@ -89,14 +89,15 @@ GPU values need an NVIDIA card (`nvidia-smi`).
 
 The AI Voice app is a thin shell: the board only owns the UI, microphone,
 speaker and HTTP client. ASR, DeepSeek chat and speech synthesis all happen on
-the PC agent. Opening the app starts the conversation directly, so the user can
-speak without a wake word. `Hi Miku` / `嗨米库` / `米库` are still accepted as
-optional wake aliases if wake gating is re-enabled, but no local WakeNet model
-or `model` partition update is needed. The agent uploads only speech segments
-detected by its local VAD and keeps the microphone open across up to 30 seconds
-of silence. Replies are synthesized by Windows SAPI at 16 kHz mono and played on
-the board. Use `--tts-voice "Microsoft Huihui Desktop"` (default) or another
-installed SAPI voice; swapping voices does not require reflashing the board.
+the PC agent. The microphone is used locally by WakeNet only; the firmware is
+built with `CONFIG_SR_WN_WN9_HIESP`, so the on-device wake word is `Hi ESP`.
+No PCM is recorded or uploaded until that local wake word is detected. One wake
+opens one command turn; after the reply the agent returns to WakeNet instead of
+streaming background audio. Replies are synthesized by Windows SAPI at 16 kHz
+mono and played on the board. Use `--tts-voice "Microsoft Huihui Desktop"`
+(default) or another installed SAPI voice; swapping voices does not require
+reflashing the board. A different wake word such as `Hi Miku` requires a custom
+WakeNet model and rebuilding the model partition.
 
 ## Notes
 

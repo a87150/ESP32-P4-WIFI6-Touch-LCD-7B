@@ -171,7 +171,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "打开即开始对话"
+                                "text": "说「Hi ESP」唤醒"
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
@@ -209,7 +209,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "直接说话即可，我会持续聆听"
+                                "text": "说「Hi ESP」唤醒，然后直接说话"
                             },
                             "style": {
                                 "textColor": "#6b7a90",

@@ -39,10 +39,10 @@ constexpr const char *TAG = "DeepSeek";
 constexpr size_t RECORD_MAX_BYTES = 12 * 16000 * 2;
 constexpr uint32_t SPEECH_RMS_THRESHOLD = 300;
 constexpr uint32_t SILENCE_RMS_THRESHOLD = 200;
-constexpr uint32_t SILENCE_MS = 800;
+constexpr uint32_t SILENCE_MS = 1200;
 constexpr uint32_t MIN_SPEECH_MS = 200;
 constexpr uint32_t MAX_RECORD_MS = 12000;
-constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 30000;
+constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 10000;
 constexpr size_t MIN_PCM_BYTES = 16000 * 2 / 4; // 250 ms
 constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 
@@ -174,181 +174,6 @@ uint32_t frame_rms(const uint8_t *data, size_t size)
     return static_cast<uint32_t>(std::sqrt(static_cast<double>(sum) / static_cast<double>(count)));
 }
 
-/* Wake words are matched in the ASR transcript. This keeps the board free of
- * a local WakeNet model, so the phrase can be changed on the PC/ASR side
- * without regenerating or reflashing the model partition. */
-constexpr const char *WAKE_PHRASES[] = {
-    "你好\xEF\xBC\x8C\xE7\xB1\xB3\xE5\xBA\x93", // 你好，米库
-    "你好\xE7\xB1\xB3\xE5\xBA\x93",             // 你好米库
-    "你好\xE7\xB1\xB3\xE5\x8F\xAF",             // 你好米可
-    "你好\xE7\xB1\xB3\xE9\x85\xB7",             // 你好米酷
-    "\xE5\x97\xA8\xEF\xBC\x8C\xE7\xB1\xB3\xE5\xBA\x93", // 嗨，米库
-    "\xE5\x97\xA8\xE7\xB1\xB3\xE5\xBA\x93",     // 嗨米库
-    "\xE5\x97\xA8\xE7\xB1\xB3\xE5\x8F\xAF",     // 嗨米可
-    "\xE5\x97\xA8\xE7\xB1\xB3\xE9\x85\xB7",     // 嗨米酷
-    "\xE6\xB5\xB7\xE7\xB1\xB3\xE5\xBA\x93",     // 海米库
-    "\xE6\xB5\xB7\xE7\xB1\xB3\xE5\x8F\xAF",     // 海米可
-    "\xE6\xB5\xB7\xE7\xB1\xB3\xE9\x85\xB7",     // 海米酷
-    "hi miku",
-    "hi, miku",
-    "hi , miku",
-    "hi,miku",
-    "hi\xEF\xBC\x8Cmiku",                        // hi，miku
-    "hey miku",
-    "hello miku",
-    "hi mic",
-    "hi mick",
-    "hi mike",
-    "hi micu",
-    "hi mik",
-    "hi miqoo",
-    "hi, miqoo",
-    "hi mikoo",
-    "hi, mikoo",
-    /* DeepSeek ASR often hears the English wake phrase as the phone brand
-     * "iQOO"; accept it so the user is not stuck on an ASR quirk. */
-    "iqoo",
-    "i q o o",
-    "iqoo你好",
-    "iqoo\xEF\xBC\x8C你好",
-    /* Compatibility alias: the old WakeNet phrase often appears in ASR
-     * results even when the user says the new phrase. */
-    "hi esp",
-    "hi,esp",
-    "hi\xEF\xBC\x8C" "esp",
-};
-
-constexpr const char *STANDALONE_WAKE_WORDS[] = {
-    "\xE7\xB1\xB3\xE5\xBA\x93", // 米库
-    "\xE7\xB1\xB3\xE5\x8F\xAF", // 米可
-    "\xE7\xB1\xB3\xE9\x85\xB7", // 米酷
-    "miku",
-};
-
-constexpr const char *TRIM_PUNCT[] = {
-    "\xEF\xBC\x8C", // ，
-    "\xE3\x80\x82", // 。
-    "\xEF\xBC\x81", // ！
-    "\xEF\xBC\x9F", // ？
-    "\xE3\x80\x81", // 、
-    "\xEF\xBC\x9B", // ；
-    "\xEF\xBC\x9A", // ：
-    "\xE2\x80\x9C", // “
-    "\xE2\x80\x9D", // ”
-};
-
-bool is_ascii_trim(char c)
-{
-    return (c == ' ') || (c == '\t') || (c == '\n') || (c == '\r') ||
-           (c == ',') || (c == '.') || (c == '!') || (c == '?') ||
-           (c == ';') || (c == ':') || (c == '"') || (c == '\'');
-}
-
-size_t punct_len_at(const std::string &text, size_t index)
-{
-    for (const char *punct : TRIM_PUNCT) {
-        const size_t length = std::strlen(punct);
-        if ((index + length <= text.size()) && (text.compare(index, length, punct) == 0)) {
-            return length;
-        }
-    }
-    return 0;
-}
-
-std::string trim_wake_text(const std::string &text)
-{
-    size_t begin = 0;
-    while (begin < text.size()) {
-        if (is_ascii_trim(text[begin])) {
-            begin++;
-            continue;
-        }
-        const size_t length = punct_len_at(text, begin);
-        if (length == 0) {
-            break;
-        }
-        begin += length;
-    }
-
-    size_t end = text.size();
-    while (end > begin) {
-        if (is_ascii_trim(text[end - 1])) {
-            end--;
-            continue;
-        }
-        bool removed = false;
-        for (const char *punct : TRIM_PUNCT) {
-            const size_t length = std::strlen(punct);
-            if ((end >= begin + length) && (text.compare(end - length, length, punct) == 0)) {
-                end -= length;
-                removed = true;
-                break;
-            }
-        }
-        if (!removed) {
-            break;
-        }
-    }
-    return text.substr(begin, end - begin);
-}
-
-std::string lower_ascii_copy(const std::string &text)
-{
-    std::string out = text;
-    for (char &c : out) {
-        if ((c >= 'A') && (c <= 'Z')) {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-    }
-    return out;
-}
-
-size_t find_wake_phrase(const std::string &lower, size_t &length)
-{
-    for (const char *phrase : WAKE_PHRASES) {
-        const size_t pos = lower.find(phrase);
-        if (pos != std::string::npos) {
-            length = std::strlen(phrase);
-            return pos;
-        }
-    }
-
-    /* A bare "米库"/"miku" only wakes when it is the first thing the user
-     * says, so "播放米库的歌" is not mistaken for a wake word. */
-    const std::string trimmed = trim_wake_text(lower);
-    const size_t offset = lower.find(trimmed);
-    if (offset == std::string::npos) {
-        return std::string::npos;
-    }
-    for (const char *word : STANDALONE_WAKE_WORDS) {
-        const size_t word_len = std::strlen(word);
-        if ((trimmed.size() >= word_len) && (trimmed.compare(0, word_len, word) == 0)) {
-            length = word_len;
-            return offset;
-        }
-    }
-    return std::string::npos;
-}
-
-bool contains_wake_phrase(const std::string &text)
-{
-    size_t length = 0;
-    return find_wake_phrase(lower_ascii_copy(text), length) != std::string::npos;
-}
-
-std::string strip_wake_phrase(const std::string &text)
-{
-    const std::string lower = lower_ascii_copy(text);
-    size_t length = 0;
-    const size_t pos = find_wake_phrase(lower, length);
-    if (pos == std::string::npos) {
-        return trim_wake_text(text);
-    }
-    std::string out = text;
-    out.erase(pos, length);
-    return trim_wake_text(out);
-}
-
 } // namespace
 
 std::string Deepseek::get_component_version()
@@ -462,13 +287,10 @@ bool Deepseek::on_startup()
         return false;
     }
     interrupt_ = false;
-    /* The PC already has the audio; requiring the cloud ASR to hear "Hi Miku"
-     * correctly is the least reliable part of the chain. Open the conversation
-     * as soon as the app starts, and keep the explicit touch/wake paths as
-     * secondary triggers. */
-    conversation_active_ = true;
-    follow_up_turn_ = false;
-    awaiting_wake_ = false;
+    /* The microphone stays on only for the on-board WakeNet. No PCM is
+     * recorded or uploaded until a local wake word opens one command turn. */
+    conversation_active_ = false;
+    awaiting_wake_ = true;
     running_ = true;
 
     /* A previous session may have left terminal events set. `Stopped` in
@@ -483,8 +305,7 @@ bool Deepseek::on_startup()
     clear_general_event(GeneralEvent::Slept);
 
     trigger_general_event(GeneralEvent::Started);
-    ESP_LOGI(TAG, "Started, conversation open; speak now");
-    begin_recording();
+    ESP_LOGI(TAG, "Started, waiting for local wake word");
 
     return true;
 }
@@ -495,7 +316,6 @@ void Deepseek::on_shutdown()
     recording_ = false;
     interrupt_ = true;
     conversation_active_ = false;
-    follow_up_turn_ = false;
     awaiting_wake_ = true;
 
     if (event_queue_ != nullptr) {
@@ -512,7 +332,6 @@ bool Deepseek::on_sleep()
     recording_ = false;
     interrupt_ = true;
     conversation_active_ = false;
-    follow_up_turn_ = false;
     awaiting_wake_ = true;
     trigger_general_event(GeneralEvent::Slept);
     return true;
@@ -522,13 +341,10 @@ bool Deepseek::on_wakeup()
 {
     trigger_general_event(GeneralEvent::Awake);
     if (running_.load()) {
-        /* A manual WakeUp is also used by the on-screen "start" fallback, so
-         * treat it as an explicit conversation start rather than another
-         * wait-for-wake transition. */
+        /* AFE WakeStart queues the matching recording event, so do not reset
+         * the PCM buffer a second time here. */
         awaiting_wake_ = false;
         conversation_active_ = true;
-        follow_up_turn_ = false;
-        begin_recording();
     }
     return true;
 }
@@ -598,9 +414,8 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
 
     const size_t available_pcm = pcm_length_ - pcm_start_;
     const bool end_of_speech = speech_started_ && (silence_ms_ >= SILENCE_MS);
-    /* While waiting for the wake phrase, just let the 12 s recording buffer
-     * cycle; there is no need to wake the worker for silence. After a reply,
-     * the shorter no-speech timeout closes the follow-up window. */
+    /* After a local wake word, close the turn if the user does not start
+     * speaking. The agent then returns to on-board WakeNet. */
     const bool idle_timeout = !speech_started_ && !awaiting_wake_.load() &&
                               (record_ms_ >= NO_SPEECH_TIMEOUT_MS);
     const bool timed_out = (record_ms_ >= MAX_RECORD_MS) || idle_timeout;
@@ -610,7 +425,6 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     }
 
     recording_ = false;
-    follow_up_turn_ = false;
 
     Event ev{};
     if (speech_started_ && (speech_ms_ >= MIN_SPEECH_MS) && (available_pcm >= MIN_PCM_BYTES)) {
@@ -706,16 +520,13 @@ void Deepseek::worker_loop()
         switch (event.type) {
         case EventType::WakeStart:
             if (!recording_.load() && !worker_busy_.load()) {
+                awaiting_wake_ = false;
                 conversation_active_ = true;
-                follow_up_turn_ = false;
                 begin_recording();
             }
             break;
         case EventType::WakeEnd:
-            /* For the first turn the AFE WakeEnd can mark the end of the
-             * command. Follow-up turns are ended by the local VAD in
-             * on_encoder_data_ready(), so a stale WakeEnd must not cut them. */
-            if (recording_.load() && !follow_up_turn_.load()) {
+            if (recording_.load()) {
                 finalize_recording();
             }
             break;
@@ -723,17 +534,10 @@ void Deepseek::worker_loop()
             process_utterance();
             break;
         case EventType::CancelRecording:
-            /* Keep the conversation open across silence. The UI already opens
-             * the assistant directly, and the cloud ASR is not reliable enough
-             * to gate every turn on an English wake phrase. */
-            conversation_active_ = true;
-            awaiting_wake_ = false;
-            follow_up_turn_ = false;
+            conversation_active_ = false;
+            awaiting_wake_ = true;
             if (!recording_.load()) {
-                ESP_LOGI(TAG, "Conversation window reopened");
-                if (running_.load()) {
-                    begin_recording();
-                }
+                ESP_LOGI(TAG, "No usable speech; waiting for wake word");
             }
             break;
         }
@@ -779,27 +583,16 @@ std::shared_ptr<deepseek::Client> Deepseek::get_client()
     return client_;
 }
 
-void Deepseek::maybe_start_follow_up()
+void Deepseek::finish_turn()
 {
-    worker_busy_ = false;
-
-    if (!running_.load() || interrupt_.load()) {
-        return;
-    }
-
-    /* Half-duplex playback: wait for the speaker tail before listening again. */
+    /* One local wake word opens exactly one command turn. Keep the speaker
+     * tail from being captured, then go back to on-board WakeNet. No audio is
+     * uploaded while awaiting the next wake word. */
     vTaskDelay(pdMS_TO_TICKS(TTS_TAIL_MS));
-    if (!running_.load() || interrupt_.load() || recording_.load()) {
-        return;
-    }
-
-    if (awaiting_wake_.load()) {
-        ESP_LOGI(TAG, "Listening for wake phrase (Hi Miku)");
-    } else {
-        ESP_LOGI(TAG, "Follow-up window open");
-    }
-    follow_up_turn_ = true;
-    begin_recording();
+    conversation_active_ = false;
+    awaiting_wake_ = true;
+    worker_busy_ = false;
+    ESP_LOGI(TAG, "Waiting for wake word");
 }
 
 void Deepseek::process_utterance()
@@ -833,40 +626,16 @@ void Deepseek::process_utterance()
     std::string error;
     if (!client->transcribe(pcm, pcm_size, text, error)) {
         ESP_LOGE(TAG, "ASR failed: %s", error.c_str());
-        if (!awaiting_wake_.load()) {
-            (void)set_agent_speaking_text("语音识别失败");
-            play_tts("语音识别失败，请再说一次");
-        }
-        maybe_start_follow_up();
+        (void)set_agent_speaking_text("语音识别失败");
+        play_tts("语音识别失败，请再说一次");
+        finish_turn();
         return;
     }
 
     ESP_LOGI(TAG, "ASR: %s", text.c_str());
 
-    if (awaiting_wake_.load()) {
-        if (!contains_wake_phrase(text)) {
-            ESP_LOGI(TAG, "Ignoring utterance: wake phrase not found");
-            maybe_start_follow_up();
-            return;
-        }
-
-        awaiting_wake_ = false;
-        conversation_active_ = true;
-        const std::string command = strip_wake_phrase(text);
-        if (command.empty()) {
-            ESP_LOGI(TAG, "Wake phrase detected");
-            (void)set_user_speaking_text("Hi Miku");
-            (void)set_agent_speaking_text("我在");
-            play_tts("我在");
-            maybe_start_follow_up();
-            return;
-        }
-        text = command;
-        ESP_LOGI(TAG, "Wake command: %s", text.c_str());
-    }
-
     if (text.empty()) {
-        maybe_start_follow_up();
+        finish_turn();
         return;
     }
 
@@ -877,7 +646,7 @@ void Deepseek::process_utterance()
         ESP_LOGE(TAG, "Chat failed: %s", error.c_str());
         (void)set_agent_speaking_text("网络请求失败");
         play_tts("网络请求失败，请稍后再试");
-        maybe_start_follow_up();
+        finish_turn();
         return;
     }
 
@@ -885,7 +654,7 @@ void Deepseek::process_utterance()
     (void)set_agent_speaking_text(reply);
     play_tts(reply);
 
-    maybe_start_follow_up();
+    finish_turn();
 }
 
 void Deepseek::play_tts(const std::string &text)

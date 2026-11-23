@@ -90,7 +90,7 @@ std::string general_state_text(const std::string &state)
 
 const char *provider_hint_text()
 {
-    return "电脑端 DeepSeek + PC 语音合成；直接说话即可";
+    return "本地唤醒「Hi ESP」；电脑端 DeepSeek + PC 语音合成";
 }
 
 } // namespace
@@ -191,7 +191,7 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         open_settings(context);
     } else {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "请直接说话，我会持续聆听"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，然后说出你的问题"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -559,7 +559,7 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
 
     if (has_server() && !conversation_started_ && !restart_pending_) {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "请直接说话，我会持续聆听"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，然后说出你的问题"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -702,7 +702,7 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
     } else if (listening_) {
         text = "聆听中";
     } else if (state == "Started") {
-        text = "准备聆听";
+        text = "待唤醒（Hi ESP）";
     } else {
         text = general_state_text(state);
     }

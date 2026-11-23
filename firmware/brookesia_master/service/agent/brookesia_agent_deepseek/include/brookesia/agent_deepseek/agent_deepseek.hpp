@@ -76,7 +76,7 @@ public:
                 .frame_duration = 60,
             },
             .fetch_data_size = 2048,
-            .enable_afe = false,
+            .enable_afe = true,
             .afe_wake_start_timeout_ms = 20000,
             .afe_wake_end_timeout_ms = 8000,
         },
@@ -168,7 +168,7 @@ private:
     void begin_recording();
     void finalize_recording();
     void process_utterance();
-    void maybe_start_follow_up();
+    void finish_turn();
     void play_tts(const std::string &text);
     void reset_recording_state();
     std::shared_ptr<deepseek::Client> get_client();
@@ -184,16 +184,13 @@ private:
     std::atomic<bool> recording_{false};
     std::atomic<bool> interrupt_{false};
     std::atomic<bool> worker_busy_{false};
-    /* After the first wake word, keep opening the microphone for follow-up
-     * turns until the user stops speaking for the no-speech timeout. */
+    /* One local WakeNet detection opens a single command turn. After the
+     * reply, the agent returns to local wake-word detection and stops
+     * uploading audio. */
     std::atomic<bool> conversation_active_{false};
-    /* The microphone always runs. Until the ASR transcript contains the wake
-     * phrase, unrelated speech is ignored. */
+    /* True while only the on-board WakeNet is active. Cloud ASR is never
+     * reached in this state. */
     std::atomic<bool> awaiting_wake_{true};
-    /* True when the current recording is an automatically started follow-up
-     * turn. AFE WakeEnd belongs to the original wake word and must not cut
-     * this turn short. */
-    std::atomic<bool> follow_up_turn_{false};
 
     uint8_t *pcm_buffer_ = nullptr;
     size_t pcm_length_ = 0;
