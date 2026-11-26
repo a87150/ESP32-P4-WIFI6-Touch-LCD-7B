@@ -489,6 +489,103 @@ def extract_wav(body: bytes) -> bytes | None:
     return body[start:end]
 
 
+_WEATHER_CACHE: tuple[float, str, str] | None = None
+
+_WEATHER_ZH = {
+    "sunny": "晴",
+    "clear": "晴",
+    "partly cloudy": "局部多云",
+    "cloudy": "多云",
+    "overcast": "阴",
+    "mist": "薄雾",
+    "fog": "雾",
+    "freezing fog": "冻雾",
+    "patchy rain nearby": "局部有雨",
+    "patchy snow nearby": "局部有雪",
+    "light drizzle": "毛毛雨",
+    "light rain": "小雨",
+    "moderate rain": "中雨",
+    "heavy rain": "大雨",
+    "light snow": "小雪",
+    "moderate snow": "中雪",
+    "heavy snow": "大雪",
+    "blizzard": "暴风雪",
+    "thundery outbreaks nearby": "局部雷雨",
+    "patchy light rain with thunder": "局部雷阵雨",
+    "moderate or heavy rain with thunder": "雷阵雨",
+    "smoke": "烟霾",
+    "smoky haze": "烟霾",
+    "haze": "霾",
+    "patchy rain possible": "局部可能有雨",
+    "patchy snow possible": "局部可能有雪",
+    "patchy sleet possible": "局部可能有雨夹雪",
+    "light rain shower": "小阵雨",
+    "moderate or heavy rain shower": "中到大阵雨",
+    "torrential rain shower": "暴雨",
+    "light sleet": "小雨夹雪",
+    "moderate or heavy sleet": "中到大雨夹雪",
+    "patchy light snow": "局部小雪",
+    "patchy moderate snow": "局部中雪",
+    "patchy heavy snow": "局部大雪",
+    "ice pellets": "冰粒",
+    "light showers of ice pellets": "小冰粒",
+    "moderate or heavy showers of ice pellets": "中到大冰粒",
+    "patchy light snow with thunder": "局部雷雪",
+    "moderate or heavy snow with thunder": "雷雪",
+    "freezing drizzle": "冻毛毛雨",
+    "heavy freezing drizzle": "强冻毛毛雨",
+    "light freezing rain": "小冻雨",
+    "moderate or heavy freezing rain": "中到大冻雨",
+    "blowing snow": "风吹雪",
+}
+
+
+def _weather_zh(description: str) -> str:
+    return _WEATHER_ZH.get(description.strip().lower(), description.strip())
+
+
+def fetch_weather_text(location: str = "") -> str:
+    """Return a short Chinese weather summary using wttr.in.
+
+    A city can be supplied by the voice command (for example 上海). Otherwise
+    WEATHER_LOCATION is used, falling back to Beijing because IP geolocation
+    is often wrong when a VPN is active.
+    """
+    global _WEATHER_CACHE
+    location = (location or os.environ.get("WEATHER_LOCATION") or "北京").strip()
+    now = time.monotonic()
+    if _WEATHER_CACHE is not None and now - _WEATHER_CACHE[0] < 300 and _WEATHER_CACHE[2] == location:
+        return _WEATHER_CACHE[1]
+
+    url = "https://wttr.in/" + urllib.parse.quote(location) + "?format=j1&lang=zh"
+    request = urllib.request.Request(url, headers={"User-Agent": "esp32-p4-ai-voice/1.0"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    current = (payload.get("current_condition") or [{}])[0]
+    area = (payload.get("nearest_area") or [{}])[0]
+
+    def first_value(items: object) -> str:
+        if isinstance(items, list) and items and isinstance(items[0], dict):
+            value = items[0].get("value")
+            return str(value).strip() if value is not None else ""
+        return ""
+
+    resolved = location or first_value(area.get("areaName")) or first_value(area.get("region")) or "当前位置"
+    description = _weather_zh(
+        first_value(current.get("lang_zh")) or first_value(current.get("weatherDesc")) or "未知天气"
+    )
+    temperature = current.get("temp_C", "?")
+    feels_like = current.get("FeelsLikeC", "?")
+    humidity = current.get("humidity", "?")
+    wind = current.get("windspeedKmph", "?")
+    text = (
+        f"{resolved}现在{description}，气温{temperature}°C，体感{feels_like}°C，"
+        f"湿度{humidity}%，风速{wind}公里每小时。"
+    )
+    _WEATHER_CACHE = (now, text, location)
+    return text
+
+
 def synthesize_wav(text: str, voice: str = DEFAULT_TTS_VOICE) -> bytes:
     """Synthesize Chinese text to 16 kHz mono 16-bit WAV with Windows SAPI.
 
@@ -566,12 +663,18 @@ try {
             detail = (result.stderr or result.stdout or "").strip()
             raise RuntimeError(f"Windows SAPI TTS failed: {detail[:300]}")
         wav = Path(wav_path).read_bytes()
-        if (
-            len(wav) <= 44
-            or not wav.startswith(b"RIFF")
-            or wav[8:12] != b"WAVE"
-            or int.from_bytes(wav[40:44], "little") <= 0
-        ):
+        if len(wav) <= 44 or not wav.startswith(b"RIFF") or wav[8:12] != b"WAVE":
+            raise RuntimeError("Windows SAPI TTS produced no audio")
+        data_size = 0
+        offset = 12
+        while offset + 8 <= len(wav):
+            chunk_id = wav[offset:offset + 4]
+            chunk_size = int.from_bytes(wav[offset + 4:offset + 8], "little")
+            if chunk_id == b"data":
+                data_size = chunk_size
+                break
+            offset += 8 + chunk_size + (chunk_size & 1)
+        if data_size <= 0:
             raise RuntimeError("Windows SAPI TTS produced no audio")
         return wav
 
@@ -856,6 +959,9 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         if path == "/v1/tools/asr":
             self._handle_asr(path, body)
             return
+        if path == "/v1/weather":
+            self._handle_weather(body)
+            return
         if path == "/v1/tts":
             self._handle_tts(body)
             return
@@ -863,6 +969,23 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             self._handle_proxy(path, body)
             return
         self._send_json(404, {"error": {"message": f"unknown path {path}"}})
+
+    def _handle_weather(self, body: bytes) -> None:
+        location = ""
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+            if isinstance(payload, dict):
+                location = str(payload.get("location") or "")
+        except Exception:
+            pass
+        try:
+            text = fetch_weather_text(location)
+        except Exception as exc:
+            print(f"Weather failed: {exc}")
+            self._send_json(200, {"ok": False, "error": f"天气查询失败：{exc}"})
+            return
+        print(f"Weather: {text}")
+        self._send_json(200, {"ok": True, "text": text})
 
     def _handle_tts(self, body: bytes) -> None:
         try:

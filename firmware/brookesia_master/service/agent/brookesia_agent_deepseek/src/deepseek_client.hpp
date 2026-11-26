@@ -48,6 +48,8 @@ private:
     std::string asr_url() const;
     std::string chat_url() const;
     std::string tts_url() const;
+    std::string weather_url() const;
+    bool fetch_weather(const std::string &location, std::string &text, std::string &error);
 
     std::string base_url_;
     std::string api_key_;

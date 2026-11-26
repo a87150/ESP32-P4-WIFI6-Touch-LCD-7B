@@ -83,6 +83,7 @@ private:
     bool restart_pending_ = false;
     bool speaking_ = false;
     bool listening_ = false;
+    bool thinking_ = false;
     std::string last_status_;
 };
 

@@ -171,7 +171,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "说「Hi ESP」唤醒"
+                                "text": "说「Hi ESP」唤醒，之后可以连续对话"
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
@@ -209,7 +209,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "说「Hi ESP」唤醒，然后直接说话"
+                                "text": "唤醒后可直接说下一句，停顿约 20 秒回到待唤醒"
                             },
                             "style": {
                                 "textColor": "#6b7a90",

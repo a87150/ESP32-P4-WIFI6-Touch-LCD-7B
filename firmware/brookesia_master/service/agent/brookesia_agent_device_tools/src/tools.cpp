@@ -6,12 +6,15 @@
 #include "brookesia/agent_device_tools/tools.hpp"
 
 #include <cctype>
+#include <ctime>
+#include <exception>
 #include <string>
 #include <variant>
 
 #include "cJSON.h"
 #include "esp_log.h"
 
+#include "brookesia/service_helper/media/display.hpp"
 #include "brookesia/service_manager/service/manager.hpp"
 
 namespace esp_brookesia::agent {
@@ -22,7 +25,6 @@ constexpr uint32_t TOOL_TIMEOUT_MS = 3000;
 
 constexpr const char *SYSTEM_CORE_SERVICE = "SystemCore";
 constexpr const char *AUDIO_PLAYBACK_SERVICE = "AudioPlayback";
-constexpr const char *DISPLAY_SERVICE = "Display";
 
 std::string to_lower_ascii(std::string text)
 {
@@ -233,33 +235,64 @@ std::string tool_set_brightness(const cJSON *args)
     }
     const int percent = clamp_percent(brightness);
 
-    auto display = get_service(DISPLAY_SERVICE);
-    if (!display) {
+    if (!service::helper::Display::is_available()) {
         return make_result(false, "Display service is unavailable");
     }
 
-    int64_t output_id = 0;
-    auto outputs = display->call_function_sync("GetOutputs", service::FunctionParameterMap{}, TOOL_TIMEOUT_MS);
-    if (outputs.success && outputs.data.has_value() &&
-            std::holds_alternative<boost::json::array>(*outputs.data)) {
-        const auto &array = std::get<boost::json::array>(*outputs.data);
+    /* Use the typed helper instead of the JSON parameter overload. The JSON
+     * overload can throw boost::system_error while converting the argument
+     * map, which aborted the whole assistant on a brightness command. */
+    double output_id = 0.0;
+    auto outputs = service::helper::Display::call_function_sync<boost::json::array>(
+                       service::helper::Display::FunctionId::GetOutputs
+                   );
+    if (outputs) {
+        const auto &array = outputs.value();
         if (!array.empty() && array.front().is_object()) {
             const auto &first = array.front().as_object();
             auto id_it = first.find("id");
-            if ((id_it != first.end()) && id_it->value().is_number()) {
-                output_id = id_it->value().as_int64();
+            if (id_it != first.end()) {
+                const auto &id_value = id_it->value();
+                if (id_value.is_int64()) {
+                    output_id = static_cast<double>(id_value.as_int64());
+                } else if (id_value.is_uint64()) {
+                    output_id = static_cast<double>(id_value.as_uint64());
+                } else if (id_value.is_double()) {
+                    output_id = id_value.as_double();
+                }
             }
         }
     }
+    ESP_LOGI(TAG, "Setting brightness %d on display output %.0f", percent, output_id);
 
-    boost::json::object params;
-    params["OutputId"] = output_id;
-    params["Brightness"] = percent;
-    auto result = display->call_function_sync("SetBacklightBrightness", params, TOOL_TIMEOUT_MS);
-    if (!result.success) {
-        return make_result(false, result.error_message.empty() ? "failed to set brightness" : result.error_message);
+    auto result = service::helper::Display::call_function_sync<void>(
+                      service::helper::Display::FunctionId::SetBacklightBrightness,
+                      output_id, static_cast<double>(percent)
+                  );
+    if (!result) {
+        return make_result(false, result.error().empty() ? "failed to set brightness" : result.error());
     }
     return make_result(true, "brightness set to " + std::to_string(percent));
+}
+
+std::string tool_get_time()
+{
+    const std::time_t now = std::time(nullptr);
+    /* 2023-11-14; anything earlier means SNTP has not synced yet. */
+    if (now < 1700000000) {
+        return make_result(false, "device clock is not synchronized");
+    }
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char text[64] = {};
+    if (std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local) == 0) {
+        return make_result(false, "failed to format local time");
+    }
+    return make_result(true, std::string("当前本地时间：") + text);
 }
 
 std::string execute_tool(const std::string &name, const cJSON *args)
@@ -273,7 +306,55 @@ std::string execute_tool(const std::string &name, const cJSON *args)
     if (name == "set_brightness") {
         return tool_set_brightness(args);
     }
+    if (name == "get_time") {
+        return tool_get_time();
+    }
     return make_result(false, "unknown tool: " + name);
+}
+
+cJSON *build_noarg_tool(const char *name, const char *description)
+{
+    cJSON *tool = cJSON_CreateObject();
+    if (tool == nullptr) {
+        return nullptr;
+    }
+    cJSON_AddStringToObject(tool, "type", "function");
+    cJSON *function = cJSON_CreateObject();
+    cJSON_AddStringToObject(function, "name", name);
+    cJSON_AddStringToObject(function, "description", description);
+    cJSON *parameters = cJSON_CreateObject();
+    cJSON_AddStringToObject(parameters, "type", "object");
+    cJSON_AddItemToObject(parameters, "properties", cJSON_CreateObject());
+    cJSON_AddItemToObject(function, "parameters", parameters);
+    cJSON_AddItemToObject(tool, "function", function);
+    return tool;
+}
+
+cJSON *build_weather_tool()
+{
+    cJSON *tool = cJSON_CreateObject();
+    if (tool == nullptr) {
+        return nullptr;
+    }
+    cJSON_AddStringToObject(tool, "type", "function");
+    cJSON *function = cJSON_CreateObject();
+    cJSON_AddStringToObject(function, "name", "get_weather");
+    cJSON_AddStringToObject(
+        function, "description",
+        "Get current weather from the PC agent. Pass the city the user mentioned in location; "
+        "omit location to use the PC's default city."
+    );
+    cJSON *parameters = cJSON_CreateObject();
+    cJSON_AddStringToObject(parameters, "type", "object");
+    cJSON *properties = cJSON_CreateObject();
+    cJSON *location_property = cJSON_CreateObject();
+    cJSON_AddStringToObject(location_property, "type", "string");
+    cJSON_AddStringToObject(location_property, "description", "Chinese city name, for example 上海.");
+    cJSON_AddItemToObject(properties, "location", location_property);
+    cJSON_AddItemToObject(parameters, "properties", properties);
+    cJSON_AddItemToObject(function, "parameters", parameters);
+    cJSON_AddItemToObject(tool, "function", function);
+    return tool;
 }
 
 cJSON *build_function_tool(
@@ -319,7 +400,17 @@ std::string device_tools_execute(const char *name, const char *arguments_json)
     cJSON *args = cJSON_Parse(
                       (arguments_json != nullptr && arguments_json[0] != '\0') ? arguments_json : "{}"
                   );
-    const std::string output = execute_tool(name, args);
+    std::string output;
+    try {
+        output = execute_tool(name, args);
+    } catch (const std::exception &e) {
+        /* A service handler must never take the whole assistant down. */
+        ESP_LOGE(TAG, "Tool %s threw an exception: %s", name, e.what());
+        output = make_result(false, std::string("tool failed: ") + e.what());
+    } catch (...) {
+        ESP_LOGE(TAG, "Tool %s threw an unknown exception", name);
+        output = make_result(false, "tool failed with an unknown exception");
+    }
     if (args != nullptr) {
         cJSON_Delete(args);
     }
@@ -355,6 +446,13 @@ std::string device_tools_schema_json()
             "brightness", "Target brightness percentage in the range 0-100.", true
         )
     );
+    cJSON_AddItemToArray(
+        tools,
+        build_noarg_tool(
+            "get_time", "Get the current local date and time on the device. Use this for time/date questions."
+        )
+    );
+    cJSON_AddItemToArray(tools, build_weather_tool());
 
     char *text = cJSON_PrintUnformatted(tools);
     cJSON_Delete(tools);

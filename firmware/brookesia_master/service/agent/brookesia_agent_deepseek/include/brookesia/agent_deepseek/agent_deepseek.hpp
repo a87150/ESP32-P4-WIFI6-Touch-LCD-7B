@@ -78,7 +78,11 @@ public:
             .fetch_data_size = 2048,
             .enable_afe = true,
             .afe_wake_start_timeout_ms = 20000,
-            .afe_wake_end_timeout_ms = 8000,
+            /* Disable the AFE's own end-of-wake timer. Otherwise it can fire
+             * in the middle of a follow-up turn (it is not reset by each
+             * recording). The agent closes the session itself after 20 s of
+             * VAD silence, and WakeNet still detects the next wake word. */
+            .afe_wake_end_timeout_ms = 0,
         },
         .decoder = {
             .type = service::helper::Audio::CodecFormat::PCM,
@@ -191,6 +195,12 @@ private:
     /* True while only the on-board WakeNet is active. Cloud ASR is never
      * reached in this state. */
     std::atomic<bool> awaiting_wake_{true};
+    /* A local wake word with no command gets one "我在" prompt and a short
+     * follow-up command window. This is not a background conversation. */
+    std::atomic<bool> wake_prompted_{false};
+    /* True while a wake-started conversation is accepting follow-up turns.
+     * It ends after a period of silence, returning to local WakeNet. */
+    std::atomic<bool> follow_up_turn_{false};
 
     uint8_t *pcm_buffer_ = nullptr;
     size_t pcm_length_ = 0;

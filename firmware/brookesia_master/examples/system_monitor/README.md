@@ -92,12 +92,17 @@ speaker and HTTP client. ASR, DeepSeek chat and speech synthesis all happen on
 the PC agent. The microphone is used locally by WakeNet only; the firmware is
 built with `CONFIG_SR_WN_WN9_HIESP`, so the on-device wake word is `Hi ESP`.
 No PCM is recorded or uploaded until that local wake word is detected. One wake
-opens one command turn; after the reply the agent returns to WakeNet instead of
-streaming background audio. Replies are synthesized by Windows SAPI at 16 kHz
-mono and played on the board. Use `--tts-voice "Microsoft Huihui Desktop"`
-(default) or another installed SAPI voice; swapping voices does not require
-reflashing the board. A different wake word such as `Hi Miku` requires a custom
-WakeNet model and rebuilding the model partition.
+opens a conversation session: follow-up turns are accepted until about 20
+seconds of silence, then the agent returns to WakeNet instead of streaming
+background audio. Replies are synthesized by Windows SAPI at 16 kHz mono and
+played on the board. Use `--tts-voice "Microsoft Huihui Desktop"` (default) or
+another installed SAPI voice; swapping voices does not require reflashing the
+board. The assistant can answer local time (`get_time`) and weather
+(`/v1/weather` on the PC). Weather defaults to Beijing; say a city such as
+“上海天气” to use another city, or start the agent with `WEATHER_LOCATION=城市`.
+A different wake word such as `Hi Miku` requires a custom WakeNet model and
+rebuilding the model partition; the stock `wn9_hiesp` model only detects
+`Hi ESP`.
 
 ## Notes
 

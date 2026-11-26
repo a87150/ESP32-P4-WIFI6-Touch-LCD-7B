@@ -31,6 +31,8 @@ constexpr const char *SYSTEM_PROMPT =
     "请用简短、自然、口语化的中文回答，尽量控制在两句话以内，"
     "不要使用 Markdown、列表、代码块或表情符号。"
     "当用户要求打开应用、调节音量或调节屏幕亮度时，必须调用相应的工具，不要只描述操作。"
+    "当用户问时间或日期时，必须调用 get_time；问天气时调用 get_weather，"
+    "用户说了城市就把城市放进 location，没说就留空。"
     "工具执行成功后，用一句话确认结果。";
 
 std::string normalize_base(const std::string &base)
@@ -190,6 +192,59 @@ std::string Client::chat_url() const
 std::string Client::tts_url() const
 {
     return v1_url(base_url_, "/tts");
+}
+
+std::string Client::weather_url() const
+{
+    return v1_url(base_url_, "/weather");
+}
+
+bool Client::fetch_weather(const std::string &location, std::string &text, std::string &error)
+{
+    text.clear();
+    cJSON *body = cJSON_CreateObject();
+    if (body == nullptr) {
+        error = "out of memory for weather request";
+        return false;
+    }
+    if (!location.empty()) {
+        cJSON_AddStringToObject(body, "location", location.c_str());
+    }
+    char *body_text = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    if (body_text == nullptr) {
+        error = "failed to encode weather request";
+        return false;
+    }
+    std::string response;
+    const bool request_ok = http_post(
+                                weather_url(), api_key_, "application/json", body_text, strlen(body_text), response, error
+                            );
+    cJSON_free(body_text);
+    if (!request_ok) {
+        return false;
+    }
+    cJSON *root = cJSON_Parse(response.c_str());
+    if (root == nullptr) {
+        error = "invalid weather response";
+        return false;
+    }
+    const cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(root, "ok");
+    const cJSON *text_item = cJSON_GetObjectItemCaseSensitive(root, "text");
+    const bool ok = cJSON_IsTrue(ok_item);
+    if (cJSON_IsString(text_item) && (text_item->valuestring != nullptr)) {
+        text = text_item->valuestring;
+    }
+    if (!ok && text.empty()) {
+        const cJSON *err_item = cJSON_GetObjectItemCaseSensitive(root, "error");
+        if (cJSON_IsString(err_item) && (err_item->valuestring != nullptr)) {
+            error = err_item->valuestring;
+        } else {
+            error = "weather lookup failed";
+        }
+    }
+    cJSON_Delete(root);
+    return ok && !text.empty();
 }
 
 void Client::clear_history()
@@ -389,9 +444,29 @@ bool Client::chat(const std::string &user_text, std::string &reply, std::string 
                 const std::string name = get_string(function, "name");
                 const std::string arguments = get_string(function, "arguments");
                 const std::string call_id = get_string(call, "id");
-                const std::string output = device_tools_execute(
-                                               name.c_str(), arguments.empty() ? "{}" : arguments.c_str()
-                                           );
+                std::string output;
+                if (name == "get_weather") {
+                    std::string location;
+                    cJSON *weather_args = cJSON_Parse(arguments.c_str());
+                    if (weather_args != nullptr) {
+                        const cJSON *location_item = cJSON_GetObjectItemCaseSensitive(weather_args, "location");
+                        if (cJSON_IsString(location_item) && (location_item->valuestring != nullptr)) {
+                            location = location_item->valuestring;
+                        }
+                        cJSON_Delete(weather_args);
+                    }
+                    std::string weather;
+                    std::string weather_error;
+                    if (fetch_weather(location, weather, weather_error)) {
+                        output = weather;
+                    } else {
+                        output = "天气查询失败：" + weather_error;
+                    }
+                } else {
+                    output = device_tools_execute(
+                                 name.c_str(), arguments.empty() ? "{}" : arguments.c_str()
+                             );
+                }
 
                 cJSON *tool_message = cJSON_CreateObject();
                 if (tool_message != nullptr) {

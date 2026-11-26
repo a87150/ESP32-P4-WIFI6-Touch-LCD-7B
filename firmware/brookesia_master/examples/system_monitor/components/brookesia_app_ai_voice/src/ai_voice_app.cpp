@@ -90,7 +90,7 @@ std::string general_state_text(const std::string &state)
 
 const char *provider_hint_text()
 {
-    return "本地唤醒「Hi ESP」；电脑端 DeepSeek + PC 语音合成";
+    return "本地唤醒「Hi ESP」；唤醒后可连续对话，停顿约 20 秒回到待唤醒";
 }
 
 } // namespace
@@ -191,7 +191,7 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         open_settings(context);
     } else {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，然后说出你的问题"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，之后可以连续对话"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -393,6 +393,7 @@ void AiVoiceApp::subscribe_agent_events()
             conversation_started_ = false;
             speaking_ = false;
             listening_ = false;
+            thinking_ = false;
             set_status_text(*context_, is_unexpected ? "连接已断开" : "已停止");
             if (restart_pending_ && has_server()) {
                 restart_pending_ = false;
@@ -401,6 +402,7 @@ void AiVoiceApp::subscribe_agent_events()
             }
         } else if (general_event == "Started") {
             conversation_started_ = true;
+            thinking_ = false;
         }
         refresh_status(*context_);
     };
@@ -412,6 +414,9 @@ void AiVoiceApp::subscribe_agent_events()
 
     auto speaking_slot = [this](const std::string &, bool is_speaking) {
         speaking_ = is_speaking;
+        if (is_speaking) {
+            thinking_ = false;
+        }
         if (context_ != nullptr) {
             refresh_status(*context_);
         }
@@ -424,6 +429,9 @@ void AiVoiceApp::subscribe_agent_events()
 
     auto listening_slot = [this](const std::string &, bool is_listening) {
         listening_ = is_listening;
+        if (is_listening) {
+            thinking_ = false;
+        }
         if (context_ != nullptr) {
             refresh_status(*context_);
         }
@@ -439,7 +447,6 @@ void AiVoiceApp::subscribe_agent_events()
             return;
         }
         (void)context_->gui().set_binding_value(PATH_AGENT_TEXT, "ai_agent_text", text);
-        (void)context_->gui().set_binding_value(PATH_USER_TEXT, "ai_user_text", "");
     };
     auto agent_text_connection =
         AgentHelper::subscribe_event(AgentHelper::EventId::AgentSpeakingTextGot, agent_text_slot);
@@ -452,6 +459,8 @@ void AiVoiceApp::subscribe_agent_events()
             return;
         }
         (void)context_->gui().set_binding_value(PATH_USER_TEXT, "ai_user_text", "你：" + text);
+        thinking_ = true;
+        refresh_status(*context_);
     };
     auto user_text_connection =
         AgentHelper::subscribe_event(AgentHelper::EventId::UserSpeakingTextGot, user_text_slot);
@@ -559,7 +568,7 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
 
     if (has_server() && !conversation_started_ && !restart_pending_) {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，然后说出你的问题"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，之后可以连续对话"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -701,7 +710,9 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
         text = "说话中";
     } else if (listening_) {
         text = "聆听中";
-    } else if (state == "Started") {
+    } else if (thinking_) {
+        text = "思考中…";
+    } else if ((state == "Started") || (state == "Slept")) {
         text = "待唤醒（Hi ESP）";
     } else {
         text = general_state_text(state);

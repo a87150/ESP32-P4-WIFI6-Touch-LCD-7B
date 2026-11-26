@@ -42,7 +42,7 @@ constexpr uint32_t SILENCE_RMS_THRESHOLD = 200;
 constexpr uint32_t SILENCE_MS = 1200;
 constexpr uint32_t MIN_SPEECH_MS = 200;
 constexpr uint32_t MAX_RECORD_MS = 12000;
-constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 10000;
+constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 20000;
 constexpr size_t MIN_PCM_BYTES = 16000 * 2 / 4; // 250 ms
 constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 
@@ -291,6 +291,8 @@ bool Deepseek::on_startup()
      * recorded or uploaded until a local wake word opens one command turn. */
     conversation_active_ = false;
     awaiting_wake_ = true;
+    wake_prompted_ = false;
+    follow_up_turn_ = false;
     running_ = true;
 
     /* A previous session may have left terminal events set. `Stopped` in
@@ -317,6 +319,8 @@ void Deepseek::on_shutdown()
     interrupt_ = true;
     conversation_active_ = false;
     awaiting_wake_ = true;
+    wake_prompted_ = false;
+    follow_up_turn_ = false;
 
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
@@ -333,6 +337,9 @@ bool Deepseek::on_sleep()
     interrupt_ = true;
     conversation_active_ = false;
     awaiting_wake_ = true;
+    wake_prompted_ = false;
+    follow_up_turn_ = false;
+    (void)set_listening(false);
     trigger_general_event(GeneralEvent::Slept);
     return true;
 }
@@ -345,6 +352,8 @@ bool Deepseek::on_wakeup()
          * the PCM buffer a second time here. */
         awaiting_wake_ = false;
         conversation_active_ = true;
+        wake_prompted_ = false;
+        follow_up_turn_ = false;
     }
     return true;
 }
@@ -418,7 +427,11 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
      * speaking. The agent then returns to on-board WakeNet. */
     const bool idle_timeout = !speech_started_ && !awaiting_wake_.load() &&
                               (record_ms_ >= NO_SPEECH_TIMEOUT_MS);
-    const bool timed_out = (record_ms_ >= MAX_RECORD_MS) || idle_timeout;
+    /* MAX_RECORD_MS limits an actual utterance. It must not shorten the
+     * no-speech follow-up window, otherwise the session ends after 12 s
+     * instead of the advertised 20 s. */
+    const bool record_timeout = speech_started_ && (record_ms_ >= MAX_RECORD_MS);
+    const bool timed_out = record_timeout || idle_timeout;
     const bool buffer_full = (pcm_length_ >= RECORD_MAX_BYTES);
     if (!end_of_speech && !timed_out && !buffer_full) {
         return true;
@@ -522,6 +535,8 @@ void Deepseek::worker_loop()
             if (!recording_.load() && !worker_busy_.load()) {
                 awaiting_wake_ = false;
                 conversation_active_ = true;
+                wake_prompted_ = false;
+                follow_up_turn_ = false;
                 begin_recording();
             }
             break;
@@ -534,10 +549,31 @@ void Deepseek::worker_loop()
             process_utterance();
             break;
         case EventType::CancelRecording:
+            /* The first bare wake word gets one spoken acknowledgement plus a
+             * command window. A silent follow-up turn ends the conversation
+             * and returns to local WakeNet. */
+            (void)set_listening(false);
+            if (!follow_up_turn_.load() && !wake_prompted_.exchange(true)) {
+                ESP_LOGI(TAG, "Wake word detected; prompting for command");
+                worker_busy_ = true;
+                if (running_.load() && !interrupt_.load()) {
+                    play_tts("我在");
+                }
+                worker_busy_ = false;
+                if (running_.load() && !interrupt_.load() && !recording_.load()) {
+                    follow_up_turn_ = true;
+                    awaiting_wake_ = false;
+                    conversation_active_ = true;
+                    begin_recording();
+                    break;
+                }
+            }
             conversation_active_ = false;
             awaiting_wake_ = true;
+            follow_up_turn_ = false;
+            wake_prompted_ = false;
             if (!recording_.load()) {
-                ESP_LOGI(TAG, "No usable speech; waiting for wake word");
+                ESP_LOGI(TAG, "Conversation ended; waiting for wake word");
             }
             break;
         }
@@ -585,14 +621,27 @@ std::shared_ptr<deepseek::Client> Deepseek::get_client()
 
 void Deepseek::finish_turn()
 {
-    /* One local wake word opens exactly one command turn. Keep the speaker
-     * tail from being captured, then go back to on-board WakeNet. No audio is
-     * uploaded while awaiting the next wake word. */
+    /* Keep a wake-started conversation open for follow-up turns. The session
+     * ends only after the VAD silence timeout, then the local WakeNet takes
+     * over again. Nothing is uploaded while no one is speaking. */
     vTaskDelay(pdMS_TO_TICKS(TTS_TAIL_MS));
-    conversation_active_ = false;
-    awaiting_wake_ = true;
+    if (!running_.load() || interrupt_.load()) {
+        conversation_active_ = false;
+        awaiting_wake_ = true;
+        wake_prompted_ = false;
+        follow_up_turn_ = false;
+        worker_busy_ = false;
+        (void)set_listening(false);
+        return;
+    }
+
+    conversation_active_ = true;
+    awaiting_wake_ = false;
+    wake_prompted_ = false;
+    follow_up_turn_ = true;
     worker_busy_ = false;
-    ESP_LOGI(TAG, "Waiting for wake word");
+    ESP_LOGI(TAG, "Follow-up window open");
+    begin_recording();
 }
 
 void Deepseek::process_utterance()
