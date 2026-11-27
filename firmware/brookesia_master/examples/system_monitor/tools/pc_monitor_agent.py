@@ -6,8 +6,8 @@ address (for example ``http://192.168.1.10:8787``):
 
 * ``GET  /monitor``             - live PC health snapshot (JSON)
 * ``POST /v1/chat/completions`` - DeepSeek chat proxy; the real API key stays here
-* ``POST /v1/tools/asr``        - speech recognition (local Whisper or DeepSeek)
-* ``POST /v1/tts``              - Windows SAPI text-to-speech (16 kHz WAV)
+* ``POST /v1/tools/asr``        - local faster-whisper speech recognition
+* ``POST /v1/tts``              - local Miku (GSV-TTS-Lite) or SAPI TTS (16 kHz WAV)
 * ``GET  /``                    - status page with the exact URL to type on the board
 
 Once the board has the shared PC address, the System Monitor polls
@@ -18,9 +18,20 @@ DeepSeek key (pick one):
     python pc_monitor_agent.py --api-key sk-...
     echo sk-... > deepseek_key.txt        (next to this script, git-ignored)
 
-Local ASR (optional, no cloud key needed for recognition):
+Local ASR (default; no cloud key needed for recognition):
     pip install faster-whisper
-    python pc_monitor_agent.py --asr local --asr-model small
+    python pc_monitor_agent.py --asr local
+    # Default model path on Windows:
+    # %LOCALAPPDATA%\\esp32-p4-ai\\faster-whisper-large-v3
+    # Override with --asr-model or the ASR_MODEL environment variable.
+
+Local Miku TTS (default when installed; SAPI is the fallback):
+    pip install gsv-tts-lite
+    # GSV-TTS-Lite base models: %LOCALAPPDATA%\\esp32-p4-ai\\gsv
+    # Miku fine-tune:           %LOCALAPPDATA%\\esp32-p4-ai\\miku
+    #   miku-e10.ckpt, miku_e10_s260.pth, miku_ref_cn.wav
+    # The Chinese reference clip and Miku fine-tune stay outside the repo.
+    # Use --tts sapi to force Windows SAPI, or --tts miku to require Miku.
 
 CPU/GPU temperatures come from LibreHardwareMonitor when it is running:
 
@@ -49,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import io
 import json
 import os
 import re
@@ -60,6 +72,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import wave
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,6 +84,29 @@ except ImportError:  # pragma: no cover - friendly hint for end users
     sys.exit("psutil is required: run `pip install psutil` and retry.")
 
 
+def add_cuda_dll_directories() -> None:
+    """Make pip-installed CUDA/cuDNN DLLs visible to CTranslate2 on Windows."""
+    if not hasattr(os, "add_dll_directory"):
+        return
+    try:
+        import site
+
+        roots = [Path(path) / "nvidia" for path in site.getsitepackages()]
+        for name in ("cublas", "cudnn", "cuda_nvrtc"):
+            for root in roots:
+                bin_dir = root / name / "bin"
+                if not bin_dir.is_dir():
+                    continue
+                os.add_dll_directory(str(bin_dir))
+                os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        # The CPU int8 fallback in LocalASR still works without these DLLs.
+        pass
+
+
+add_cuda_dll_directories()
+
+
 LHM_DEFAULT_URL = "http://127.0.0.1:8085/data.json"
 DEFAULT_HTTP_PORT = 8787
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
@@ -78,6 +114,40 @@ DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_TTS_VOICE = "Microsoft Huihui Desktop"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_TTS_CHARS = 500
+
+
+def default_asr_model() -> str:
+    """Return the locally downloaded Whisper model, or a Hugging Face name."""
+    override = os.environ.get("ASR_MODEL", "").strip()
+    if override:
+        return override
+    local = os.path.join(
+        os.environ.get("LOCALAPPDATA", ""), "esp32-p4-ai", "faster-whisper-large-v3"
+    )
+    if os.path.isdir(local):
+        return local
+    return "large-v3"
+
+
+DEFAULT_ASR_MODEL = default_asr_model()
+DEFAULT_MIKU_DIR = os.path.join(
+    os.environ.get("LOCALAPPDATA", ""), "esp32-p4-ai", "miku"
+)
+DEFAULT_MIKU_REF = os.environ.get(
+    "MIKU_REF", os.path.join(DEFAULT_MIKU_DIR, "miku_ref_cn.wav")
+)
+DEFAULT_MIKU_PROMPT = "你好，我是初音未来。很高兴见到你，今天也一起加油吧。"
+DEFAULT_MIKU_MODELS = os.path.join(
+    os.environ.get("LOCALAPPDATA", ""), "esp32-p4-ai", "gsv"
+)
+DEFAULT_MIKU_GPT = os.environ.get(
+    "MIKU_GPT", os.path.join(DEFAULT_MIKU_DIR, "miku-e10.ckpt")
+)
+DEFAULT_MIKU_SOVITS = os.environ.get(
+    "MIKU_SOVITS", os.path.join(DEFAULT_MIKU_DIR, "miku_e10_s260.pth")
+)
+MIKU_VOICE_NAME = "Miku (GSV-TTS-Lite fine-tune)"
+MIKU_MAX_CHARS = 200
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
 # ordered from "most representative" to "nice fallback".
@@ -474,19 +544,31 @@ def join_upstream(base_url: str, path: str) -> str:
 
 
 def extract_wav(body: bytes) -> bytes | None:
-    """Pull the canonical 44-byte-header WAV out of a multipart/raw request."""
+    """Pull a WAV out of a multipart/raw request, tolerating extra chunks.
+
+    SAPI can emit an 18-byte ``fmt`` chunk, so the data chunk is not always at
+    offset 36/40. Walk the RIFF chunks instead of assuming a 44-byte header.
+    """
     start = body.find(b"RIFF")
-    if start < 0 or len(body) < start + 44:
+    if start < 0 or len(body) < start + 12:
         return None
     if body[start + 8:start + 12] != b"WAVE":
         return None
-    data_size = int.from_bytes(body[start + 40:start + 44], "little")
-    if data_size <= 0:
-        return None
-    end = start + 44 + data_size
-    if end > len(body):
-        return None
-    return body[start:end]
+
+    offset = start + 12
+    while offset + 8 <= len(body):
+        chunk_id = body[offset:offset + 4]
+        chunk_size = int.from_bytes(body[offset + 4:offset + 8], "little")
+        data_start = offset + 8
+        if chunk_id == b"data":
+            if chunk_size <= 0:
+                return None
+            end = data_start + chunk_size
+            if end > len(body):
+                return None
+            return body[start:end]
+        offset = data_start + chunk_size + (chunk_size & 1)
+    return None
 
 
 _WEATHER_CACHE: tuple[float, str, str] | None = None
@@ -752,26 +834,32 @@ class LocalASR:
         with self.lock:
             model = self._ensure_model()
             self.ready = True
-            # faster-whisper accepts a path or a file-like object. A temporary
-            # file is the most portable across versions and ffmpeg builds.
-            temp_path = ""
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp:
-                temp.write(wav_bytes)
-                temp_path = temp.name
-            try:
-                segments, _info = model.transcribe(
-                    temp_path,
-                    language=self.language,
-                    vad_filter=True,
-                    beam_size=5,
-                    condition_on_previous_text=False,
+            # Decode with the standard library instead of PyAV. Recent PyAV
+            # releases removed the ``metadata_errors`` argument used by
+            # faster-whisper's file loader; the board always sends 16 kHz
+            # mono 16-bit PCM, so a numpy array is both simpler and reliable.
+            import numpy as np
+
+            with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+                channels = wav.getnchannels()
+                sample_width = wav.getsampwidth()
+                sample_rate = wav.getframerate()
+                frames = wav.readframes(wav.getnframes())
+            if channels != 1 or sample_width != 2 or sample_rate != 16000:
+                raise RuntimeError(
+                    "expected 16 kHz mono 16-bit WAV, got "
+                    f"{sample_rate} Hz, {channels} channel(s), {sample_width * 8}-bit"
                 )
-                return "".join(segment.text for segment in segments).strip()
-            finally:
-                try:
-                    os.unlink(temp_path)
-                except OSError:
-                    pass
+            audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            segments, _info = model.transcribe(
+                audio,
+                language=self.language,
+                vad_filter=False,
+                beam_size=5,
+                temperature=0.0,
+                condition_on_previous_text=False,
+            )
+            return "".join(segment.text for segment in segments).strip()
 
     def describe(self) -> str:
         if not self.available():
@@ -779,12 +867,238 @@ class LocalASR:
         return f"local {self.model_name}" + ("" if self.ready else " (warming up)")
 
 
+class MikuTTS:
+    """Local GPT-SoVITS (GSV-TTS-Lite) voice using a Miku reference clip.
+
+    The reference clip is kept outside the repository. It is used only for
+    zero-shot timbre/style transfer; the model itself is open-source.
+    """
+
+    def __init__(
+        self,
+        ref_audio: str,
+        prompt_text: str,
+        models_dir: str,
+        device: str = "cuda",
+        enabled: bool = True,
+        gpt_model: str | None = None,
+        sovits_model: str | None = None,
+    ):
+        self.ref_audio = ref_audio
+        self.prompt_text = prompt_text.strip()
+        self.models_dir = models_dir
+        self.device = device
+        self.enabled = enabled
+        self.gpt_model = gpt_model if gpt_model and os.path.isfile(gpt_model) else None
+        self.sovits_model = (
+            sovits_model if sovits_model and os.path.isfile(sovits_model) else None
+        )
+        self.engine = None
+        self.ready = False
+        self.lock = threading.Lock()
+        self._checked = False
+        self._import_error: str | None = None
+        self._load_error: str | None = None
+
+    def available(self) -> bool:
+        if not self.enabled:
+            return False
+        if not self.ref_audio or not os.path.isfile(self.ref_audio):
+            self._import_error = f"reference audio not found: {self.ref_audio}"
+            return False
+        if not self._checked:
+            self._checked = True
+            try:
+                import gsv_tts  # noqa: F401
+            except Exception as exc:
+                self._import_error = str(exc)
+        return self._import_error is None
+
+    def preload_async(self) -> None:
+        if not self.available():
+            if self._import_error:
+                print(f"Miku TTS unavailable: {self._import_error}")
+            return
+        threading.Thread(target=self._preload, name="pc-agent-miku", daemon=True).start()
+
+    def _preload(self) -> None:
+        try:
+            with self.lock:
+                engine = self._ensure_engine()
+                # Warm up the fine-tuned weights and the Chinese reference so
+                # the first real reply does not pay the 8-10 s setup cost.
+                self._infer_locked(engine, "你好，我是初音未来。", check_duration=False)
+            self.ready = True
+            print(f"Miku TTS ready: {self.ref_audio} (device={self.device})")
+        except Exception as exc:
+            self._load_error = str(exc)
+            print(f"Miku TTS preload failed: {exc}")
+
+    @staticmethod
+    def _patch_v2_loader() -> None:
+        """The public Miku fine-tune is a GPT-SoVITS v2 checkpoint.
+
+        GSV-TTS-Lite can load v2 weights but does not label the checkpoint
+        version in this file. Treat an unlabelled SoVITS checkpoint as v2.
+        """
+        import gsv_tts.Loader as loader
+
+        if getattr(loader, "_pc_agent_v2_patch", False):
+            return
+        original_load_sovits = loader.load_sovits
+
+        def load_sovits(path):
+            data, version = original_load_sovits(path)
+            if version is None:
+                version = "v2"
+            return data, version
+
+        loader.load_sovits = load_sovits
+        loader._pc_agent_v2_patch = True
+
+    def _ensure_engine(self):
+        if self.engine is not None:
+            return self.engine
+        from gsv_tts import TTS
+
+        if self.gpt_model and self.sovits_model:
+            self._patch_v2_loader()
+        self.engine = TTS(models_dir=self.models_dir, device=self.device)
+        return self.engine
+
+    def _infer_locked(self, engine, text: str, check_duration: bool = True):
+        attempts = [True, False] if self.gpt_model and self.sovits_model else [False]
+        last_error = None
+        clip = None
+        for use_finetune in attempts:
+            try:
+                kwargs = {}
+                if use_finetune:
+                    kwargs = {
+                        "gpt_model": self.gpt_model,
+                        "sovits_model": self.sovits_model,
+                    }
+                clip = engine.infer(
+                    self.ref_audio,
+                    self.ref_audio,
+                    self.prompt_text,
+                    text,
+                    text_language="zh",
+                    prompt_language="zh",
+                    top_k=15,
+                    top_p=0.9,
+                    temperature=0.5,
+                    repetition_penalty=1.35,
+                    noise_scale=0.5,
+                    speed=1.0,
+                    **kwargs,
+                )
+                break
+            except Exception as exc:
+                last_error = exc
+                if use_finetune:
+                    print(f"Miku fine-tune failed, trying base model: {exc}")
+        if clip is None:
+            raise last_error or RuntimeError("Miku inference failed")
+
+        audio = clip.audio_data
+        sample_rate = int(clip.samplerate)
+        spoken_chars = sum(
+            1
+            for ch in text
+            if not ch.isspace() and ch not in "，。！？、,.!?;；:："
+        )
+        duration = len(audio) / sample_rate if sample_rate else 0.0
+        if check_duration and duration < 0.10 * max(1, spoken_chars):
+            raise ValueError(
+                f"Miku output is implausibly short ({duration:.2f}s for {spoken_chars} chars)"
+            )
+        return audio, sample_rate
+
+    def synthesize(self, text: str) -> bytes:
+        text = text.strip()
+        if not text:
+            raise ValueError("empty TTS text")
+        with self.lock:
+            engine = self._ensure_engine()
+            audio, sample_rate = self._infer_locked(engine, text)
+            self.ready = True
+        return _audio_to_16k_wav(audio, sample_rate)
+
+    def describe(self) -> str:
+        if not self.available():
+            return "windows-sapi (Miku unavailable)"
+        if self._load_error:
+            return f"windows-sapi (Miku load failed: {self._load_error[:120]})"
+        variant = "fine-tune" if self.gpt_model and self.sovits_model else "base"
+        return f"miku (GSV-TTS-Lite {variant})" + (
+            "" if self.ready else " (warming up)"
+        )
+
+
+def _audio_to_16k_wav(audio, sample_rate: int) -> bytes:
+    """Convert model float audio to the board's 16 kHz mono 16-bit WAV."""
+    import numpy as np
+
+    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if sample_rate != 16000:
+        try:
+            from math import gcd
+
+            from scipy.signal import resample_poly
+
+            divisor = gcd(sample_rate, 16000)
+            audio = resample_poly(audio, 16000 // divisor, sample_rate // divisor)
+        except Exception:
+            # Linear interpolation is only a last-resort fallback.
+            audio = np.interp(
+                np.linspace(0, len(audio), int(len(audio) * 16000 / sample_rate), endpoint=False),
+                np.arange(len(audio)),
+                audio,
+            )
+    pcm = np.clip(audio, -1.0, 1.0)
+    pcm = (pcm * 32767.0).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
+
+def synthesize_tts(
+    text: str, voice: str, miku: MikuTTS | None, use_miku: bool
+) -> tuple[bytes, str]:
+    """Use Miku when its model is warm; otherwise use SAPI as a safe fallback."""
+    if (
+        use_miku
+        and miku is not None
+        and miku.available()
+        and miku.ready
+        and len(text) <= MIKU_MAX_CHARS
+    ):
+        try:
+            return miku.synthesize(text), MIKU_VOICE_NAME
+        except Exception as exc:
+            print(f"Miku TTS failed; falling back to SAPI: {exc}")
+    return synthesize_wav(text, voice), voice or DEFAULT_TTS_VOICE
+
+
 class AgentConfig:
-    def __init__(self, args: argparse.Namespace, api_key: str, local_asr: LocalASR):
+    def __init__(
+        self,
+        args: argparse.Namespace,
+        api_key: str,
+        local_asr: LocalASR,
+        miku_tts: MikuTTS | None,
+    ):
         self.base_url = args.base_url.rstrip("/") or DEFAULT_DEEPSEEK_BASE
         self.api_key = api_key
         self.asr_mode = args.asr
         self.local_asr = local_asr
+        self.miku = miku_tts
+        self.tts_mode = args.tts
         self.upstream_timeout = args.upstream_timeout
         self.http_port = args.http_port
         self.model = args.model.strip() or DEFAULT_MODEL
@@ -862,8 +1176,16 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             return None
         return body
 
+    def _tts_state(self) -> tuple[str, str]:
+        miku = self.config.miku
+        use_miku = self.config.tts_mode in ("auto", "miku") and miku is not None and miku.available()
+        if use_miku and miku is not None:
+            return miku.describe(), MIKU_VOICE_NAME
+        return "windows-sapi", self.config.tts_voice or DEFAULT_TTS_VOICE
+
     def _status_payload(self) -> dict:
         snapshot, sampled_at, age = self.sampler.status()
+        tts_backend, tts_voice = self._tts_state()
         return {
             "ok": True,
             "monitor_ready": snapshot is not None,
@@ -873,20 +1195,21 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             else "deepseek",
             "model": self.config.model,
             "system_prompt": bool(self.config.system_prompt),
-            "tts": "windows-sapi",
-            "tts_voice": self.config.tts_voice or DEFAULT_TTS_VOICE,
+            "tts": tts_backend,
+            "tts_voice": tts_voice,
             "http_port": self.config.http_port,
             "base_url": self.config.base_url,
         }
 
     def _config_payload(self) -> dict:
+        tts_backend, tts_voice = self._tts_state()
         return {
             "provider": "deepseek",
             "model": self.config.model,
             "asr": self.config.local_asr.describe() if self.config.asr_mode != "deepseek"
             else "deepseek",
-            "voice": self.config.tts_voice or DEFAULT_TTS_VOICE,
-            "tts": "windows-sapi",
+            "voice": tts_voice,
+            "tts": tts_backend,
             "chat_path": "/v1/chat/completions",
             "asr_path": "/v1/tools/asr",
             "tts_path": "/v1/tts",
@@ -1005,18 +1328,21 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         if not text.strip():
             self._send_json(400, {"error": {"message": "empty TTS text"}})
             return
+        use_miku = self.config.tts_mode in ("auto", "miku")
         try:
-            wav = synthesize_wav(text, voice or DEFAULT_TTS_VOICE)
+            wav, used_voice = synthesize_tts(
+                text, voice or DEFAULT_TTS_VOICE, self.config.miku, use_miku
+            )
         except Exception as exc:
             print(f"TTS failed: {exc}")
             self._send_json(500, {"error": {"message": f"TTS failed: {exc}"}})
             return
-        print(f"TTS [{voice or DEFAULT_TTS_VOICE}]: {text[:80]}")
+        print(f"TTS [{used_voice}]: {text[:80]}")
         self._send_bytes(
             200,
             wav,
             "audio/wav",
-            {"X-TTS-Voice": voice or DEFAULT_TTS_VOICE},
+            {"X-TTS-Voice": used_voice},
         )
 
     def _handle_asr(self, path: str, body: bytes) -> None:
@@ -1138,7 +1464,7 @@ optional system prompt are configured here on the PC.</p>
 <li><code>GET /v1/config</code> — model/ASR settings currently served</li>
 <li><code>POST /v1/tools/asr</code> — WAV speech recognition</li>
 <li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy</li>
-<li><code>POST /v1/tts</code> — Windows SAPI speech synthesis (16 kHz WAV)</li>
+<li><code>POST /v1/tts</code> - local Miku / SAPI speech synthesis (16 kHz WAV)</li>
 </ul>
 <h2>Notes</h2>
 <p>If the board cannot connect, allow Python through Windows Firewall on the
@@ -1293,9 +1619,45 @@ def main() -> None:
         help="optional extra system prompt appended on the PC; empty keeps only the board prompt",
     )
     parser.add_argument(
+        "--tts",
+        choices=("auto", "miku", "sapi"),
+        default="auto",
+        help="TTS backend: auto prefers local Miku, sapi forces Windows SAPI",
+    )
+    parser.add_argument(
         "--tts-voice",
         default=DEFAULT_TTS_VOICE,
-        help="Windows SAPI voice used by POST /v1/tts (default: Microsoft Huihui Desktop)",
+        help="Windows SAPI voice used when the Miku backend is unavailable",
+    )
+    parser.add_argument(
+        "--miku-ref",
+        default=DEFAULT_MIKU_REF,
+        help=f"Miku reference WAV for GSV-TTS-Lite (default: {DEFAULT_MIKU_REF})",
+    )
+    parser.add_argument(
+        "--miku-prompt",
+        default=DEFAULT_MIKU_PROMPT,
+        help="transcript of the Miku reference clip",
+    )
+    parser.add_argument(
+        "--miku-models",
+        default=DEFAULT_MIKU_MODELS,
+        help=f"GSV-TTS-Lite pretrained model directory (default: {DEFAULT_MIKU_MODELS})",
+    )
+    parser.add_argument(
+        "--miku-gpt",
+        default=DEFAULT_MIKU_GPT,
+        help=f"optional fine-tuned GPT checkpoint (default: {DEFAULT_MIKU_GPT})",
+    )
+    parser.add_argument(
+        "--miku-sovits",
+        default=DEFAULT_MIKU_SOVITS,
+        help=f"optional fine-tuned SoVITS checkpoint (default: {DEFAULT_MIKU_SOVITS})",
+    )
+    parser.add_argument(
+        "--miku-device",
+        default="cuda",
+        help="GSV-TTS-Lite device: cuda or cpu",
     )
     parser.add_argument(
         "--api-key",
@@ -1310,18 +1672,22 @@ def main() -> None:
     parser.add_argument(
         "--asr",
         choices=("auto", "local", "deepseek"),
-        default="auto",
-        help="ASR backend: local faster-whisper, DeepSeek, or auto (default)",
+        default="local",
+        help="ASR backend: local faster-whisper (default), DeepSeek, or auto",
     )
-    parser.add_argument("--asr-model", default="small", help="faster-whisper model name or path")
+    parser.add_argument(
+        "--asr-model",
+        default=DEFAULT_ASR_MODEL,
+        help=f"faster-whisper model name or local path (default: {DEFAULT_ASR_MODEL})",
+    )
     parser.add_argument("--asr-language", default="zh", help="ASR language code")
     parser.add_argument(
-        "--asr-device", default="auto", help="faster-whisper device: auto, cpu, cuda"
+        "--asr-device", default="cuda", help="faster-whisper device: auto, cpu, cuda"
     )
     parser.add_argument(
         "--asr-compute-type",
-        default="int8",
-        help="faster-whisper compute type: int8, float16, float32",
+        default="int8_float16",
+        help="faster-whisper compute type: int8, int8_float16, float16, float32",
     )
     parser.add_argument(
         "--upstream-timeout",
@@ -1353,10 +1719,21 @@ def main() -> None:
     local_asr = LocalASR(
         args.asr_model, args.asr_device, args.asr_compute_type, args.asr_language
     )
-    config = AgentConfig(args, api_key, local_asr)
+    miku_tts = MikuTTS(
+        args.miku_ref,
+        args.miku_prompt,
+        args.miku_models,
+        args.miku_device,
+        enabled=args.tts != "sapi",
+        gpt_model=args.miku_gpt,
+        sovits_model=args.miku_sovits,
+    )
+    config = AgentConfig(args, api_key, local_asr, miku_tts)
     sampler = Sampler(args)
     if args.asr in ("auto", "local"):
         local_asr.preload_async()
+    if args.tts in ("auto", "miku"):
+        miku_tts.preload_async()
 
     try:
         server = start_http_server(args, sampler, config)
@@ -1372,7 +1749,13 @@ def main() -> None:
     print(f"  ASR: {config.asr_mode} -> {local_asr.describe() if args.asr != 'deepseek' else 'deepseek'}")
     if config.system_prompt:
         print("  system prompt: extra prompt appended on the PC")
-    print(f"  TTS: Windows SAPI voice={config.tts_voice or DEFAULT_TTS_VOICE} -> POST /v1/tts")
+    if args.tts in ("auto", "miku") and miku_tts.available():
+        print(
+            f"  TTS: Miku via GSV-TTS-Lite -> POST /v1/tts "
+            f"(ref={args.miku_ref}, SAPI fallback={config.tts_voice or DEFAULT_TTS_VOICE})"
+        )
+    else:
+        print(f"  TTS: Windows SAPI voice={config.tts_voice or DEFAULT_TTS_VOICE} -> POST /v1/tts")
     addresses = local_ipv4_addresses()
     for address in addresses:
         print(f"  device address: {address}  port: {args.http_port}")

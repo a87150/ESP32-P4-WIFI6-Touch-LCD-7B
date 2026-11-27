@@ -94,10 +94,29 @@ built with `CONFIG_SR_WN_WN9_HIESP`, so the on-device wake word is `Hi ESP`.
 No PCM is recorded or uploaded until that local wake word is detected. One wake
 opens a conversation session: follow-up turns are accepted until about 20
 seconds of silence, then the agent returns to WakeNet instead of streaming
-background audio. Replies are synthesized by Windows SAPI at 16 kHz mono and
-played on the board. Use `--tts-voice "Microsoft Huihui Desktop"` (default) or
-another installed SAPI voice; swapping voices does not require reflashing the
-board. The assistant can answer local time (`get_time`) and weather
+background audio. The PC agent now uses local models by default:
+
+- **ASR**: `faster-whisper large-v3` on CUDA. The model lives at
+  `%LOCALAPPDATA%\esp32-p4-ai\faster-whisper-large-v3`; override it with
+  `--asr-model` or `ASR_MODEL`. Use `--asr deepseek` only if you want the old
+  cloud fallback.
+- **TTS**: open-source `GSV-TTS-Lite` with a local Miku fine-tune and a Chinese
+  reference clip. The files live at
+  `%LOCALAPPDATA%\esp32-p4-ai\miku\` (`miku-e10.ckpt`,
+  `miku_e10_s260.pth`, `miku_ref_cn.wav`) and the GSV base models at
+  `%LOCALAPPDATA%\esp32-p4-ai\gsv\`. Replies are converted to 16 kHz mono WAV
+  for the board.
+- If the Miku model is missing, still warming up, or produces an implausibly
+  short clip, the agent automatically falls back to Windows SAPI
+  (`Microsoft Huihui Desktop` by default). `--tts auto` prefers Miku,
+  `--tts miku` requires it, and `--tts sapi` forces SAPI. The SAPI voice is
+  selected with `--tts-voice`.
+
+The Miku engine and base models are open source, but the fine-tuned voice
+weights and reference clip are local voice-model assets and are **not**
+committed to this repository. Use them only in accordance with the rights of
+the voice/character owners. Swapping voices or ASR models does not require
+reflashing the board. The assistant can answer local time (`get_time`) and weather
 (`/v1/weather` on the PC). Weather defaults to Beijing; say a city such as
 “上海天气” to use another city, or start the agent with `WEATHER_LOCATION=城市`.
 A different wake word such as `Hi Miku` requires a custom WakeNet model and
