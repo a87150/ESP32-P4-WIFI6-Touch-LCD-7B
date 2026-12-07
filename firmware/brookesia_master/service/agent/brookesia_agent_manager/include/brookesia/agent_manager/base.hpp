@@ -8,6 +8,7 @@
 #include <bitset>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "brookesia/lib_utils/signal.hpp"
@@ -321,6 +322,16 @@ protected:
     }
 
     bool feed_audio_decoder_data(const uint8_t *data, size_t data_size);
+    /**
+     * @brief Wait until the decoder output queue has been consumed.
+     *
+     * feed_audio_decoder_data() returns as soon as the chunk has been queued,
+     * which can be several seconds before the speaker has actually played it.
+     * The follow-up window must not open the microphone while the reply is
+     * still audible, otherwise the board records its own TTS and talks to
+     * itself. This waits for the decoder queue to drain (with a timeout).
+     */
+    bool wait_for_audio_playback_drained(uint32_t timeout_ms);
 
     bool is_general_action_running(GeneralAction action);
 
@@ -434,6 +445,11 @@ private:
 
     std::vector<std::string> wake_words_;
 
+    /* Serializes feed_audio_decoder_data() against stop_audio_decoder(). The
+     * stop path may run on the manager task while the agent's playback task is
+     * still writing a chunk; closing the decoder underneath it used to crash
+     * the device when the on-screen stop button was pressed. */
+    std::mutex audio_playback_mutex_;
     std::shared_ptr<service::dataflow::AudioPlaybackOperation> audio_playback_operation_;
     std::shared_ptr<service::dataflow::AudioCaptureOperation> audio_capture_operation_;
 

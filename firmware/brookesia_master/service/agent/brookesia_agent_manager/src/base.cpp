@@ -10,6 +10,9 @@
 #include <utility>
 #include <variant>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "brookesia/agent_manager/macro_configs.h"
 #if !BROOKESIA_AGENT_MANAGER_BASE_ENABLE_DEBUG_LOG
 #   define BROOKESIA_LOG_DISABLE_DEBUG_TRACE 1
@@ -366,6 +369,9 @@ bool Base::feed_audio_decoder_data(const uint8_t *data, size_t data_size)
         return true;
     }
 
+    /* Keep the operation alive until the write completes, and make the stop
+     * path wait instead of closing it underneath us. */
+    std::lock_guard<std::mutex> operation_lock(audio_playback_mutex_);
     auto operation = audio_playback_operation_;
     if (!operation || !operation->is_available()) {
         BROOKESIA_LOGE("Audio playback DataFlow operation is not available");
@@ -438,6 +444,25 @@ bool Base::feed_audio_decoder_data(const uint8_t *data, size_t data_size)
     return true;
 }
 
+bool Base::wait_for_audio_playback_drained(uint32_t timeout_ms)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        bool drained = true;
+        {
+            std::lock_guard<std::mutex> operation_lock(audio_playback_mutex_);
+            if (audio_playback_operation_ && audio_playback_operation_->is_available()) {
+                drained = audio_playback_operation_->is_stream_drained(AGENT_AUDIO_OUTPUT_NAME);
+            }
+        }
+        if (drained) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
 bool Base::on_start()
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
@@ -491,9 +516,12 @@ void Base::on_stop()
 
     is_unexpected_event_processing_ = false;
 
-    if (audio_playback_operation_) {
-        audio_playback_operation_->close();
-        audio_playback_operation_.reset();
+    {
+        std::lock_guard<std::mutex> operation_lock(audio_playback_mutex_);
+        if (audio_playback_operation_) {
+            audio_playback_operation_->close();
+            audio_playback_operation_.reset();
+        }
     }
     if (audio_capture_operation_) {
         audio_capture_operation_->close();
@@ -789,11 +817,9 @@ bool Base::do_interrupt_speaking()
         BROOKESIA_DESCRIBE_TO_STR(ManagerHelper::AgentGeneralFunction::InterruptSpeaking)
     );
 
-    if (!is_speaking()) {
-        BROOKESIA_LOGD("Not speaking, skip");
-        return true;
-    }
-
+    /* Do not skip when the agent is not speaking: the UI stop button must also
+     * be able to cancel a listening/recording or thinking turn. The agent
+     * implementation decides whether there is anything to cancel. */
     is_interrupted_speaking_ = true;
 
     lib_utils::FunctionGuard reset_guard([this]() {
@@ -880,6 +906,7 @@ bool Base::start_audio_decoder()
         return true;
     }
 
+    std::lock_guard<std::mutex> operation_lock(audio_playback_mutex_);
     df::AudioPlaybackOperationConfig playback_operation_config{};
     playback_operation_config.owner = get_attributes().name;
     playback_operation_config.provider_id = AGENT_AUDIO_DECODER_PROVIDER_ID;
@@ -912,6 +939,8 @@ void Base::stop_audio_decoder()
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
+    /* Wait for any in-flight feed_audio_decoder_data() call before closing. */
+    std::lock_guard<std::mutex> operation_lock(audio_playback_mutex_);
     if (audio_playback_operation_) {
         audio_playback_operation_->close();
         audio_playback_operation_.reset();

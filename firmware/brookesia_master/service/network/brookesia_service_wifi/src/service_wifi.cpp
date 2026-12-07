@@ -267,6 +267,8 @@ void Wifi::on_deinit()
     auto_connect_disabled_ = false;
     softap_provision_running_ = false;
     connect_retries_ = 0;
+    consecutive_connect_failures_ = 0;
+    restart_reconnect_pending_ = false;
     connecting_ap_info_ = {};
 
     {
@@ -291,6 +293,8 @@ bool Wifi::on_start()
     auto_connect_disabled_ = false;
     softap_provision_running_ = false;
     connect_retries_ = 0;
+    consecutive_connect_failures_ = 0;
+    restart_reconnect_pending_ = false;
     connecting_ap_info_ = {};
 
     BROOKESIA_CHECK_FALSE_RETURN(configure_hal_interfaces(), false, "Failed to configure Wi-Fi HAL interfaces");
@@ -1064,6 +1068,11 @@ bool Wifi::handle_hal_general_event_policy(GeneralEvent event, bool is_unexpecte
     case GeneralEvent::Deinited:
         stop_auto_connect_task();
         connect_retries_ = 0;
+        if ((event == GeneralEvent::Stopped) && restart_reconnect_pending_) {
+            restart_reconnect_pending_ = false;
+            return schedule_restart_reconnect();
+        }
+        restart_reconnect_pending_ = false;
         return true;
     case GeneralEvent::Connected:
         stop_auto_connect_task();
@@ -1427,7 +1436,7 @@ bool Wifi::schedule_auto_connect()
     return true;
 }
 
-bool Wifi::schedule_auto_connect_retry()
+bool Wifi::schedule_auto_connect_retry(uint32_t delay_ms)
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
@@ -1447,20 +1456,76 @@ bool Wifi::schedule_auto_connect_retry()
         BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
         auto_connect_task_ = 0;
+        if (restart_reconnect_pending_) {
+            // The retry timer fired while the device is still disconnected, so
+            // it is safe to cycle the stack now. The Stopped event handler will
+            // schedule the actual reconnect after the backoff.
+            BROOKESIA_LOGW("Restarting Wi-Fi stack after repeated connect failures");
+            if (!trigger_general_action(GeneralAction::Stop)) {
+                restart_reconnect_pending_ = false;
+                BROOKESIA_LOGE("Failed to trigger Wi-Fi stop for restart");
+            }
+            return;
+        }
         BROOKESIA_CHECK_FALSE_EXECUTE(trigger_auto_connect(), {}, {
             BROOKESIA_LOGE("Failed to trigger auto connect retry");
         });
     };
     BROOKESIA_CHECK_FALSE_RETURN(
         task_scheduler->post_delayed(
-            std::move(delayed_task), BROOKESIA_SERVICE_WIFI_AUTO_CONNECT_DELAY_MS, &auto_connect_task_,
-            get_state_task_group()
+            std::move(delayed_task), delay_ms, &auto_connect_task_, get_state_task_group()
         ), false, "Failed to post auto connect retry task"
     );
 
-    BROOKESIA_LOGD(
-        "Auto connect retry posted, delay(%1%) ms", BROOKESIA_SERVICE_WIFI_AUTO_CONNECT_DELAY_MS
+    BROOKESIA_LOGD("Auto connect retry posted, delay(%1%) ms", delay_ms);
+
+    return true;
+}
+
+bool Wifi::schedule_restart_reconnect()
+{
+    BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
+
+    // This is the reconnect step after a full Stop -> Start cycle. The Wi-Fi
+    // stack is in Stopped state here, so trigger_auto_connect() would refuse
+    // to run (it requires Started). Call trigger_connect_to_ap() directly:
+    // the state machine will prepend Start automatically because we are
+    // Stopped.
+    stop_auto_connect_task();
+    if (auto_connect_disabled_ || softap_provision_running_) {
+        return true;
+    }
+
+    auto task_scheduler = get_task_scheduler();
+    BROOKESIA_CHECK_NULL_RETURN(task_scheduler, false, "Invalid task scheduler");
+
+    const auto delay_ms = get_connect_retry_delay_ms();
+    auto delayed_task = [this]() {
+        BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
+
+        auto_connect_task_ = 0;
+        auto ap_info = connecting_ap_info_;
+        if (!ap_info.is_valid()) {
+            ap_info = station_iface_->get_target_connect_ap_info();
+        }
+        if (!ap_info.is_valid()) {
+            ap_info = station_iface_->get_last_connected_ap_info();
+        }
+        if (!ap_info.is_valid()) {
+            BROOKESIA_LOGE("No AP info available after Wi-Fi restart, skip reconnect");
+            return;
+        }
+        BROOKESIA_CHECK_FALSE_EXECUTE(trigger_connect_to_ap(ap_info), {}, {
+            BROOKESIA_LOGE("Failed to trigger reconnect after Wi-Fi restart");
+        });
+    };
+    BROOKESIA_CHECK_FALSE_RETURN(
+        task_scheduler->post_delayed(
+            std::move(delayed_task), delay_ms, &auto_connect_task_, get_state_task_group()
+        ), false, "Failed to post restart reconnect task"
     );
+
+    BROOKESIA_LOGD("Restart reconnect posted, delay(%1%) ms", delay_ms);
 
     return true;
 }
@@ -1645,6 +1710,8 @@ bool Wifi::update_connected_ap_info()
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
     connect_retries_ = 0;
+    consecutive_connect_failures_ = 0;
+    restart_reconnect_pending_ = false;
     auto connected_ap_info = connecting_ap_info_;
     if (!connected_ap_info.is_valid()) {
         connected_ap_info = station_iface_->get_target_connect_ap_info();
@@ -1660,6 +1727,23 @@ bool Wifi::update_connected_ap_info()
     BROOKESIA_CHECK_FALSE_RETURN(add_connected_ap_info(connected_ap_info), false, "Failed to add connected AP info");
 
     return true;
+}
+
+uint32_t Wifi::get_connect_retry_delay_ms() const
+{
+    // Back off progressively so a real outage does not hammer the AP. The first
+    // disconnect still retries quickly, which keeps short interference bursts
+    // (microwave, channel scan, etc.) from being noticeable.
+    if (consecutive_connect_failures_ <= 1) {
+        return 5000;
+    }
+    if (consecutive_connect_failures_ <= 3) {
+        return 10000;
+    }
+    if (consecutive_connect_failures_ <= 6) {
+        return 30000;
+    }
+    return 60000;
 }
 
 bool Wifi::handle_unexpected_disconnected(bool was_connecting)
@@ -1695,11 +1779,31 @@ bool Wifi::handle_unexpected_disconnected(bool was_connecting)
         );
     }
 
+    consecutive_connect_failures_++;
+    const auto delay_ms = get_connect_retry_delay_ms();
+    BROOKESIA_LOGW(
+        "Unexpected disconnect, consecutive failures(%1%), next retry in %2% ms",
+        consecutive_connect_failures_, delay_ms
+    );
+
+    // After several failures the hosted/C6 Wi-Fi stack can end up in a state
+    // where esp_wifi_connect() keeps failing without a useful error. Flag the
+    // next delayed retry to cycle Stop -> Start to clear the station state and
+    // force a fresh all-channel scan. Doing the Stop from the retry task (not
+    // from this event callback) avoids racing with a late successful connect.
+    constexpr uint32_t RESTART_AFTER_FAILURES = 5;
+    if ((consecutive_connect_failures_ % RESTART_AFTER_FAILURES) == 0) {
+        BROOKESIA_LOGW(
+            "Scheduling Wi-Fi stack restart after %1% consecutive failures", consecutive_connect_failures_
+        );
+        restart_reconnect_pending_ = true;
+    }
+
     // Always go through the delayed task: the current Connect action may still
     // be unwinding, and an immediate nested trigger would be dropped. The task
     // re-checks the state and picks the target (or last connected) AP.
     BROOKESIA_LOGD("Schedule delayed auto connect after unexpected disconnect");
-    return schedule_auto_connect_retry();
+    return schedule_auto_connect_retry(delay_ms);
 }
 
 bool Wifi::is_general_action_queue_task_running()

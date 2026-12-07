@@ -10,6 +10,43 @@
     },
     "children": [
         {
+            "type": "image",
+            "id": "ai_background",
+            "commonProps": {
+                "clickable": false
+            },
+            "imageProps": {
+                "src": "${image.ai_background}",
+                "innerAlign": "cover"
+            },
+            "placement": {
+                "mode": "absolute",
+                "x": 0,
+                "y": 0,
+                "width": "match",
+                "height": "match"
+            }
+        },
+        {
+            "type": "container",
+            "id": "background_scrim",
+            "commonProps": {
+                "clickable": false
+            },
+            "style": {
+                "bgColor": "#000000",
+                "opacity": 120,
+                "padding": "0dp"
+            },
+            "placement": {
+                "mode": "absolute",
+                "x": 0,
+                "y": 0,
+                "width": "match",
+                "height": "match"
+            }
+        },
+        {
             "type": "container",
             "id": "page",
             "commonProps": {
@@ -24,7 +61,8 @@
                 "gap": "${constant.ai.layout.gap}"
             },
             "style": {
-                "padding": "0dp"
+                "padding": "0dp",
+                "opacity": 240
             },
             "placement": {
                 "mode": "absolute",
@@ -67,7 +105,8 @@
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
-                                "fontSize": "${constant.ai.font.title}"
+                                "fontSize": "${constant.ai.font.title}",
+                                "font": "${font.zh_CN}"
                             },
                             "placement": {
                                 "mode": "flow",
@@ -102,7 +141,8 @@
                             },
                             "style": {
                                 "textColor": "#8fa3bf",
-                                "fontSize": "${constant.ai.font.status}"
+                                "fontSize": "${constant.ai.font.status}",
+                                "font": "${font.zh_CN}"
                             },
                             "bindings": {
                                 "labelProps.text": "ai_status"
@@ -119,7 +159,8 @@
                     "type": "container",
                     "id": "card",
                     "commonProps": {
-                        "clickable": false
+                        "clickable": false,
+                        "scrollable": true
                     },
                     "layout": {
                         "type": "flex",
@@ -133,7 +174,8 @@
                         "radius": "${constant.ai.layout.cardRadius}",
                         "borderWidth": "1dp",
                         "borderColor": "#1b2740",
-                        "padding": "${constant.ai.layout.cardPadding}"
+                        "padding": "${constant.ai.layout.cardPadding}",
+                        "opacity": 205
                     },
                     "placement": {
                         "mode": "flow",
@@ -153,7 +195,8 @@
                             },
                             "style": {
                                 "textColor": "#8fa3bf",
-                                "fontSize": "${constant.ai.font.user}"
+                                "fontSize": "${constant.ai.font.user}",
+                                "font": "${font.zh_CN}"
                             },
                             "bindings": {
                                 "labelProps.text": "ai_user_text"
@@ -171,11 +214,12 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "说「Hi ESP」唤醒，之后可以连续对话"
+                                "text": "说「Hi Miku」唤醒，之后可以连续对话"
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
-                                "fontSize": "${constant.ai.font.agent}"
+                                "fontSize": "${constant.ai.font.agent}",
+                                "font": "${font.zh_CN}"
                             },
                             "bindings": {
                                 "labelProps.text": "ai_agent_text"
@@ -209,11 +253,12 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "唤醒后可直接说下一句，停顿约 20 秒回到待唤醒"
+                                "text": "回答完 6 秒内可以直接追问；没说话就回到待唤醒"
                             },
                             "style": {
                                 "textColor": "#6b7a90",
-                                "fontSize": "${constant.ai.font.hint}"
+                                "fontSize": "${constant.ai.font.hint}",
+                                "font": "${font.zh_CN}"
                             },
                             "bindings": {
                                 "labelProps.text": "ai_hint"
@@ -221,6 +266,54 @@
                             "placement": {
                                 "mode": "flow",
                                 "width": "match",
+                                "height": "wrap"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "id": "stop_btn",
+                    "events": [
+                        {
+                            "type": "clicked",
+                            "action": "ai.stop"
+                        }
+                    ],
+                    "style": {
+                        "bgColor": "#3a1b1b",
+                        "radius": "${constant.ai.layout.buttonRadius}",
+                        "borderWidth": "0dp",
+                        "opacity": 220
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "mainAlign": "center",
+                        "crossAlign": "center"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "${constant.ai.layout.buttonHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "label",
+                            "id": "text",
+                            "commonProps": {
+                                "clickable": false
+                            },
+                            "labelProps": {
+                                "text": "停止"
+                            },
+                            "style": {
+                                "textColor": "#f0b8b8",
+                                "fontSize": "${constant.ai.font.button}",
+                                "font": "${font.zh_CN}"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "wrap",
                                 "height": "wrap"
                             }
                         }
@@ -238,7 +331,8 @@
                     "style": {
                         "bgColor": "#1b2740",
                         "radius": "${constant.ai.layout.buttonRadius}",
-                        "borderWidth": "0dp"
+                        "borderWidth": "0dp",
+                        "opacity": 220
                     },
                     "layout": {
                         "type": "flex",
@@ -262,7 +356,8 @@
                             },
                             "style": {
                                 "textColor": "#c7d3e6",
-                                "fontSize": "${constant.ai.font.button}"
+                                "fontSize": "${constant.ai.font.button}",
+                                "font": "${font.zh_CN}"
                             },
                             "placement": {
                                 "mode": "flow",

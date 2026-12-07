@@ -155,11 +155,21 @@ wifi_sta_config_t get_station_config(const wifi::ConnectApInfo &ap_info)
     wifi_sta_config_t cfg = {
         .ssid = "",
         .password = "",
-        .scan_method = WIFI_FAST_SCAN,
+        /* Scan every channel instead of stopping at the first match. The fast
+         * scan occasionally missed the AP after a router reboot and produced
+         * repeated NO_AP_FOUND (201) disconnects; a full scan is a few seconds
+         * slower but much more reliable. */
+        .scan_method = WIFI_ALL_CHANNEL_SCAN,
         .sort_method = WIFI_CONNECT_AP_BY_SIGNAL,
         .threshold = {
             .rssi = -127,
             .authmode = WIFI_AUTH_OPEN,
+        },
+        /* Accept WPA3 transition mode APs (WPA2/WPA3 mixed) without requiring
+         * PMF, which caused 4WAY_HANDSHAKE_TIMEOUT on some routers. */
+        .pmf_cfg = {
+            .capable = true,
+            .required = false,
         },
     };
 #pragma GCC diagnostic pop
@@ -1635,6 +1645,22 @@ bool WifiEspBackend::on_wifi_event(uint8_t event, uint8_t reason)
         station_link_up_ = true;
         station_ip_ready_ = false;
         connected_since_ms_ = static_cast<uint64_t>(esp_timer_get_time() / 1000);
+        {
+            wifi_ap_record_t ap_record = {};
+            if (esp_wifi_sta_get_ap_info(&ap_record) == ESP_OK) {
+                char bssid[18] = {};
+                snprintf(
+                    bssid, sizeof(bssid), "%02x:%02x:%02x:%02x:%02x:%02x", ap_record.bssid[0],
+                    ap_record.bssid[1], ap_record.bssid[2], ap_record.bssid[3], ap_record.bssid[4],
+                    ap_record.bssid[5]
+                );
+                BROOKESIA_LOGI(
+                    "Wi-Fi link up: ssid(%1%), bssid(%2%), channel(%3%), rssi(%4% dBm)",
+                    reinterpret_cast<const char *>(ap_record.ssid), bssid,
+                    static_cast<int>(ap_record.primary), static_cast<int>(ap_record.rssi)
+                );
+            }
+        }
         // Report "connected" as soon as the link is up instead of waiting for DHCP.
         // Waiting for `IP_EVENT_STA_GOT_IP` meant that any AP whose DHCP server was
         // slow (or absent) left the service stuck in `Connecting`, so its 15 s
@@ -1647,6 +1673,15 @@ bool WifiEspBackend::on_wifi_event(uint8_t event, uint8_t reason)
         station_link_up_ = false;
         station_ip_ready_ = false;
         connected_since_ms_ = 0;
+        {
+            wifi_ap_record_t ap_record = {};
+            if (esp_wifi_sta_get_ap_info(&ap_record) == ESP_OK) {
+                BROOKESIA_LOGW(
+                    "Last AP before disconnect: channel(%1%), rssi(%2% dBm)",
+                    static_cast<int>(ap_record.primary), static_cast<int>(ap_record.rssi)
+                );
+            }
+        }
         // Reason codes follow `wifi_err_reason_t` (esp_wifi_types.h). Logging
         // them is essential: an auth timeout (15/204) points at wrong Wi-Fi
         // credentials, while NO_AP_FOUND (201) usually means the AP is on a

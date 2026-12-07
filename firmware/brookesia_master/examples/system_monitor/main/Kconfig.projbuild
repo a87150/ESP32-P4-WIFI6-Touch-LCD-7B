@@ -1,0 +1,12 @@
+menu "C6 firmware update"
+
+    config C6_OTA_ON_BOOT
+        bool "Apply C6 slave OTA from /littlefs/*.bin at boot"
+        default n
+        help
+            Temporary boot-time updater for the on-board ESP32-C6 ESP-Hosted
+            slave. When enabled, the app looks for a *.bin file in the littlefs
+            storage partition, writes it to the C6 through ESP-Hosted OTA, then
+            restarts. Keep this disabled for production builds.
+
+endmenu

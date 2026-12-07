@@ -9,6 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "brookesia/service_helper/agent/deepseek.hpp"
 #include "brookesia/service_helper/agent/manager.hpp"
 #include "private/utils.hpp"
@@ -45,6 +48,7 @@ constexpr const char *PATH_SETTINGS_HOST = "/ai_settings/page/card/server_host/v
 constexpr const char *PATH_SETTINGS_PORT = "/ai_settings/page/card/server_port/value_box/value";
 constexpr const char *PATH_SETTINGS_HINT = "/ai_settings/page/hint";
 
+constexpr const char *ACTION_STOP = "ai.stop";
 constexpr const char *ACTION_SETTINGS_OPEN = "ai.settings.open";
 constexpr const char *ACTION_SETTINGS_CLOSE = "ai.settings.close";
 constexpr const char *ACTION_EDIT_HOST = "ai.edit.server_host";
@@ -52,6 +56,11 @@ constexpr const char *ACTION_EDIT_PORT = "ai.edit.server_port";
 
 constexpr const char *FLOW_ACTION_OPEN_SETTINGS = "open_settings";
 constexpr const char *FLOW_ACTION_CLOSE_SETTINGS = "close_settings";
+
+uint32_t now_ms()
+{
+    return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
 
 std::string general_state_text(const std::string &state)
 {
@@ -61,14 +70,8 @@ std::string general_state_text(const std::string &state)
     if (state == "Ready") {
         return "待机";
     }
-    if (state == "Activating") {
-        return "激活中…";
-    }
-    if (state == "Activated") {
-        return "已激活";
-    }
-    if (state == "Starting") {
-        return "连接中…";
+    if ((state == "Activating") || (state == "Activated") || (state == "Starting")) {
+        return "启动中…";
     }
     if (state == "Started") {
         return "对话中";
@@ -90,7 +93,7 @@ std::string general_state_text(const std::string &state)
 
 const char *provider_hint_text()
 {
-    return "本地唤醒「Hi ESP」；唤醒后可连续对话，停顿约 20 秒回到待唤醒";
+    return "本地唤醒「Hi Miku」；一问一答，回答完回到待唤醒；只唤醒未提问时等 6 秒命令";
 }
 
 } // namespace
@@ -151,13 +154,26 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
 {
     BROOKESIA_LOGI("AI voice app started");
 
+    /* The assistant is Chinese-first. Select the zh_CN font before binding any
+     * text so dynamic ASR/LLM output is not rendered with the Latin-only
+     * default font (missing glyphs show up as 'x'). */
+    auto language_result = context.gui().set_language("zh_CN", true);
+    if (!language_result) {
+        BROOKESIA_LOGW("Failed to switch AI voice language to zh_CN: %1%", language_result.error());
+    }
+
     context_ = &context;
     foreground_ = true;
     conversation_started_ = false;
     restart_pending_ = false;
     speaking_ = false;
     listening_ = false;
+    thinking_ = false;
     last_status_.clear();
+    pending_status_.clear();
+    pending_status_since_ms_ = 0;
+    status_hold_until_ms_ = 0;
+    thinking_since_ms_ = 0;
     editing_field_ = EditField::None;
     keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
 
@@ -191,7 +207,7 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         open_settings(context);
     } else {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，之后可以连续对话"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi Miku」唤醒，之后可以连续对话"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -353,6 +369,14 @@ void AiVoiceApp::subscribe_actions(system::core::AppContext &context)
         },
     });
     subscriptions.push_back({
+        .action = ACTION_STOP,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                interrupt_conversation(*context_);
+            }
+        },
+    });
+    subscriptions.push_back({
         .action = ACTION_EDIT_HOST,
         .handler = [this](const gui::Event &) {
             if (context_ != nullptr) {
@@ -394,6 +418,7 @@ void AiVoiceApp::subscribe_agent_events()
             speaking_ = false;
             listening_ = false;
             thinking_ = false;
+            thinking_since_ms_ = 0;
             set_status_text(*context_, is_unexpected ? "连接已断开" : "已停止");
             if (restart_pending_ && has_server()) {
                 restart_pending_ = false;
@@ -403,6 +428,7 @@ void AiVoiceApp::subscribe_agent_events()
         } else if (general_event == "Started") {
             conversation_started_ = true;
             thinking_ = false;
+            thinking_since_ms_ = 0;
         }
         refresh_status(*context_);
     };
@@ -416,6 +442,7 @@ void AiVoiceApp::subscribe_agent_events()
         speaking_ = is_speaking;
         if (is_speaking) {
             thinking_ = false;
+            thinking_since_ms_ = 0;
         }
         if (context_ != nullptr) {
             refresh_status(*context_);
@@ -431,6 +458,7 @@ void AiVoiceApp::subscribe_agent_events()
         listening_ = is_listening;
         if (is_listening) {
             thinking_ = false;
+            thinking_since_ms_ = 0;
         }
         if (context_ != nullptr) {
             refresh_status(*context_);
@@ -447,6 +475,16 @@ void AiVoiceApp::subscribe_agent_events()
             return;
         }
         (void)context_->gui().set_binding_value(PATH_AGENT_TEXT, "ai_agent_text", text);
+        /* The agent reports ASR/chat failures through the transcript channel.
+         * Clear the transient thinking state immediately instead of leaving
+         * the status stuck for the full timeout. */
+        if ((text.rfind("语音识别失败", 0) == 0) ||
+                (text.rfind("网络请求失败", 0) == 0) ||
+                (text.rfind("PC 服务未连接", 0) == 0)) {
+            thinking_ = false;
+            thinking_since_ms_ = 0;
+            refresh_status(*context_);
+        }
     };
     auto agent_text_connection =
         AgentHelper::subscribe_event(AgentHelper::EventId::AgentSpeakingTextGot, agent_text_slot);
@@ -460,6 +498,7 @@ void AiVoiceApp::subscribe_agent_events()
         }
         (void)context_->gui().set_binding_value(PATH_USER_TEXT, "ai_user_text", "你：" + text);
         thinking_ = true;
+        thinking_since_ms_ = now_ms();
         refresh_status(*context_);
     };
     auto user_text_connection =
@@ -486,7 +525,7 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
 
     apply_agent_settings(context);
 
-    set_status_text(context, "激活中…");
+    set_status_text(context, "启动中…");
 
     auto activate_result = AgentHelper::call_function_async(
                                AgentHelper::FunctionId::TriggerGeneralAction,
@@ -502,7 +541,7 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
             return;
         }
         if (context_ != nullptr) {
-            set_status_text(*context_, "连接中…");
+            set_status_text(*context_, "启动中…");
         }
         auto start_result = AgentHelper::call_function_async(
                                 AgentHelper::FunctionId::TriggerGeneralAction,
@@ -544,7 +583,25 @@ void AiVoiceApp::stop_conversation(system::core::AppContext &context)
     conversation_started_ = false;
     speaking_ = false;
     listening_ = false;
-    (void)context.gui().set_binding_value(PATH_STATUS, "ai_status", "已停止");
+    thinking_ = false;
+    thinking_since_ms_ = 0;
+    set_status_text(context, "已停止");
+}
+
+void AiVoiceApp::interrupt_conversation(system::core::AppContext &context)
+{
+    /* The on-screen stop button only cancels the current turn. Do not tear the
+     * agent down here: stopping the audio encoder/decoder while the TTS
+     * playback task is still feeding it can crash the device. The agent keeps
+     * running and returns to wake-word standby. */
+    if (AgentHelper::is_available()) {
+        AgentHelper::call_function_async(AgentHelper::FunctionId::InterruptSpeaking);
+    }
+    speaking_ = false;
+    listening_ = false;
+    thinking_ = false;
+    thinking_since_ms_ = 0;
+    set_status_text(context, "已停止");
 }
 
 void AiVoiceApp::open_settings(system::core::AppContext &context)
@@ -568,7 +625,7 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
 
     if (has_server() && !conversation_started_ && !restart_pending_) {
         (void)context.gui().set_binding_value(
-            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi ESP」唤醒，之后可以连续对话"
+            PATH_AGENT_TEXT, "ai_agent_text", "说「Hi Miku」唤醒，之后可以连续对话"
         );
         set_hint_text(context, provider_hint_text());
         start_conversation(context);
@@ -700,6 +757,21 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
         return;
     }
 
+    const uint32_t now = now_ms();
+    if (thinking_ && (now - thinking_since_ms_ > 15000)) {
+        /* A failed ASR/chat request must not leave the UI stuck in "thinking"
+         * forever. The agent returns to wake-word standby without a separate
+         * event, so bound the transient state here. */
+        thinking_ = false;
+    }
+
+    /* Direct status updates (starting/stopping/errors) get a short hold so the
+     * 500 ms poll cannot immediately overwrite them with a transient agent
+     * state. */
+    if (now < status_hold_until_ms_) {
+        return;
+    }
+
     auto state_result = AgentHelper::call_function_sync<std::string>(
                             AgentHelper::FunctionId::GetGeneralState
                         );
@@ -713,24 +785,40 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
     } else if (thinking_) {
         text = "思考中…";
     } else if ((state == "Started") || (state == "Slept")) {
-        text = "待唤醒（Hi ESP）";
+        text = "待唤醒（Hi Miku）";
     } else {
         text = general_state_text(state);
     }
 
-    if (text != last_status_) {
-        last_status_ = text;
-        set_status_text(context, text);
+    if (text == last_status_) {
+        pending_status_.clear();
+        return;
     }
+    if (text != pending_status_) {
+        pending_status_ = text;
+        pending_status_since_ms_ = now;
+        return;
+    }
+    if ((now - pending_status_since_ms_) < 250) {
+        return;
+    }
+    apply_status_text(context, text);
 }
 
-void AiVoiceApp::set_status_text(system::core::AppContext &context, const std::string &text)
+void AiVoiceApp::apply_status_text(system::core::AppContext &context, const std::string &text)
 {
     last_status_ = text;
+    pending_status_.clear();
     if (!foreground_) {
         return;
     }
     (void)context.gui().set_binding_value(PATH_STATUS, "ai_status", text);
+}
+
+void AiVoiceApp::set_status_text(system::core::AppContext &context, const std::string &text)
+{
+    status_hold_until_ms_ = now_ms() + 800;
+    apply_status_text(context, text);
 }
 
 void AiVoiceApp::set_hint_text(system::core::AppContext &context, const std::string &text)

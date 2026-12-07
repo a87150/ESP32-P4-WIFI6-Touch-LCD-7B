@@ -3,6 +3,8 @@
  *
  * SPDX-License-Identifier: CC0-1.0
  */
+#include <optional>
+
 #include "sdkconfig.h"
 #include "brookesia/hal_interface.hpp"
 #include "brookesia/hal_adaptor.hpp"
@@ -12,16 +14,6 @@
 
 using namespace esp_brookesia;
 
-namespace {
-
-/* Wake-word model generated into the dedicated "model" partition. */
-constexpr const char *AUDIO_WAKEUP_WORD_MODEL_PARTITION_LABEL = "model";
-constexpr const char *AUDIO_WAKEUP_WORD_MN_LANGUAGE = "cn";
-constexpr uint32_t AUDIO_WAKEUP_START_TIMEOUT_MS = 30000;
-constexpr uint32_t AUDIO_WAKEUP_END_TIMEOUT_MS = 30000;
-
-} // namespace
-
 bool GeneralServices::init()
 {
     auto &service_manager = service::ServiceManager::get_instance();
@@ -29,10 +21,10 @@ bool GeneralServices::init()
 
     BROOKESIA_CHECK_FALSE_RETURN(service_manager.start(), false, "Failed to start service manager");
 
-    /* Configure the audio processor (AFE + wake word) before the HAL device
-     * is brought up by the system, so the agent audio encoder can use it. */
+    /* Configure the audio processor (AFE only) before the HAL device is
+     * brought up by the system, so the agent audio encoder can use it. */
     if (!init_audio()) {
-        BROOKESIA_LOGW("Failed to configure audio processor, wake word will be unavailable");
+        BROOKESIA_LOGW("Failed to configure audio processor, local keyword spotter will be unavailable");
     }
 
     BROOKESIA_LOGI("Service manager started successfully");
@@ -53,13 +45,13 @@ bool GeneralServices::init_audio()
     processor_config.afe.feeder_task.stack_in_ext = false;
     processor_config.afe.fetcher_task.stack_in_ext = false;
 
+    /* The custom "Hi Miku" keyword spotter runs on the AFE's direct output.
+     * Do not configure WakeNet here: a WakeNet config puts the AFE into
+     * wakeup mode, which only emits audio after the built-in word fires.
+     * With VAD only, the AFE stays in direct mode and the encoder receives
+     * continuous 16 kHz mono PCM. */
     processor_config.afe.vad = hal::AudioProcessorAFE_VAD_Config{};
-    processor_config.afe.wakenet = hal::AudioProcessorAFE_WakeNetConfig{
-        .model_partition_label = AUDIO_WAKEUP_WORD_MODEL_PARTITION_LABEL,
-        .mn_language = AUDIO_WAKEUP_WORD_MN_LANGUAGE,
-        .start_timeout_ms = AUDIO_WAKEUP_START_TIMEOUT_MS,
-        .end_timeout_ms = AUDIO_WAKEUP_END_TIMEOUT_MS,
-    };
+    processor_config.afe.wakenet = std::nullopt;
 
     return hal::AudioDevice::get_instance().set_processor_config(std::move(processor_config));
 }

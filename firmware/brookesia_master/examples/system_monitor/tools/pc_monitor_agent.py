@@ -109,9 +109,14 @@ add_cuda_dll_directories()
 
 LHM_DEFAULT_URL = "http://127.0.0.1:8085/data.json"
 DEFAULT_HTTP_PORT = 8787
+# The board's DeepSeek client sends this fixed bearer token. Keep the default
+# in sync with RELAY_API_KEY in ai_voice_app.cpp; an empty --relay-token
+# disables the check for a trusted isolated LAN.
+DEFAULT_RELAY_TOKEN = "local"
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_TTS_VOICE = "Microsoft Huihui Desktop"
+DEFAULT_JA_TTS_VOICE = "Microsoft Haruka Desktop"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_TTS_CHARS = 500
 
@@ -851,20 +856,236 @@ class LocalASR:
                     f"{sample_rate} Hz, {channels} channel(s), {sample_width * 8}-bit"
                 )
             audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-            segments, _info = model.transcribe(
+            # The board's AFE AGC can hand us a very quiet utterance
+            # (max RMS around 350). Whisper then treats the short command as
+            # silence and emits its "please like and subscribe" hallucination.
+            # Peak-normalize before decoding, with a bounded gain so a nearly
+            # silent false wake is not amplified into noise.
+            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+            if peak > 1e-4:
+                gain = min(0.8 / peak, 20.0)
+                audio = np.clip(audio * gain, -1.0, 1.0)
+                print(
+                    f"ASR normalize: peak={peak:.4f} gain={gain:.1f}",
+                    flush=True,
+                )
+            # ``auto`` lets Whisper choose between Chinese and Japanese per
+            # utterance. Forcing zh made Japanese speech come back as a Chinese
+            # translation/transliteration, which the board then answered in the
+            # wrong language.
+            language = self.language.strip().lower()
+            if language in ("", "auto", "detect"):
+                language = None
+            if language == "ja":
+                prompt = "Hi Miku。こんにちは、初音ミクです。"
+            elif language == "zh":
+                prompt = "Hi Miku。唤醒词是 Hi Miku。"
+            else:
+                prompt = "Hi Miku。你好，我是初音未来。こんにちは、初音ミクです。"
+            started = time.perf_counter()
+            segments, info = model.transcribe(
                 audio,
-                language=self.language,
+                language=language,
                 vad_filter=False,
-                beam_size=5,
+                # Beam 1 is noticeably faster than 5 and is accurate enough for
+                # short commands. The wake word prompt biases the decoder toward
+                # the English name instead of a Chinese transliteration.
+                beam_size=1,
                 temperature=0.0,
                 condition_on_previous_text=False,
+                initial_prompt=prompt,
             )
-            return "".join(segment.text for segment in segments).strip()
+            if language is None:
+                detected = getattr(info, "language", None)
+                probability = getattr(info, "language_probability", None)
+                if detected:
+                    print(
+                        f"ASR language: {detected}"
+                        + (f" ({probability:.2f})" if probability is not None else ""),
+                        flush=True,
+                    )
+            text = "".join(segment.text for segment in segments).strip()
+            # Whisper is known to invent video-outro phrases when the input is
+            # mostly silence, noise, or music. The board already VAD-gates, but
+            # a mis-triggered wake can still produce a few seconds of room
+            # noise. Treat these as "no command" instead of sending them to the
+            # chat model.
+            # The initial_prompt text leaks back on silence / TTS tails. Remove
+            # just the prompt phrase: the transcript may also contain a real
+            # command after it (e.g. "唤醒词是 Hi Miku。今天几号？"), which must
+            # not be thrown away with the hallucination.
+            prompt_echoes = (
+                "唤醒词是 Hi Miku", "唤醒词是Hi Miku", "唤醒词是 hi miku",
+                "Wake word is Hi Miku",
+                "你好，我是初音未来", "你好,我是初音未来",
+                "こんにちは、初音ミクです", "こんにちは、初音ミク",
+                "こんにちは初音ミクです", "こんにちは初音ミク",
+            )
+            prompt_echo_found = False
+            for echo in prompt_echoes:
+                if echo in text:
+                    text = text.replace(echo, "")
+                    prompt_echo_found = True
+            if prompt_echo_found:
+                text = text.strip("，。！？!?、；;：: \t\r\n")
+                if text:
+                    print(f"ASR prompt echo stripped, kept: {text!r}", flush=True)
+                else:
+                    print("ASR prompt echo filtered", flush=True)
+            hallucination_markers = (
+                "请不吝点赞", "明镜与点点", "YoYo Television", "字幕由",
+                "Amara.org", "感谢观看", "Thanks for watching", "订阅我的频道",
+                # Whisper invents music-credit lines when it hears the board's
+                # own TTS tail or background music. The board drains playback
+                # before re-listening, but keep this as a safety net.
+                "词曲 李宗盛", "词曲李宗盛", "作词 李宗盛", "作词李宗盛",
+                "作曲 李宗盛", "作曲李宗盛", "演唱 李宗盛", "演唱李宗盛",
+                "李宗盛 词曲", "李宗盛词曲", "李宗盛 作词", "李宗盛 作曲",
+                "词曲：李宗盛", "作词：李宗盛", "作曲：李宗盛",
+            )
+            if (text and any(marker in text for marker in hallucination_markers)) or text.strip(
+                "，。！？!?、；;：: \t\r\n"
+            ) == "李宗盛":
+                print(f"ASR hallucination filtered: {text!r}", flush=True)
+                text = ""
+            elif re.search(
+                r"(词曲|作词|作曲|演唱)\s*[：: ]?\s*李宗盛|李宗盛\s*(词曲|作词|作曲|演唱)",
+                text,
+            ):
+                print(f"ASR music-credit hallucination filtered: {text!r}", flush=True)
+                text = ""
+            elif re.fullmatch(r"\s*(Hi\s+)?Miku[。.!?！？]*\s*", text, re.IGNORECASE):
+                print(f"ASR wake-prompt hallucination filtered: {text!r}", flush=True)
+                text = ""
+            # Whisper often writes the English wake word as "咪咕" in Chinese
+            # speech. Normalize the common variants so the board can strip it.
+            for variant in ("咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷"):
+                if text.startswith(variant):
+                    text = "Hi Miku" + text[len(variant):]
+                    break
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            print(f"ASR local: {elapsed_ms:.0f} ms, text={text!r}", flush=True)
+            return text
 
     def describe(self) -> str:
         if not self.available():
             return "deepseek (local unavailable)"
         return f"local {self.model_name}" + ("" if self.ready else " (warming up)")
+
+
+def _zh_digit(digit: int) -> str:
+    return "零一二三四五六七八九"[digit]
+
+
+def _zh_number(value: int) -> str:
+    """Small integer to spoken Chinese (dates, times, percentages)."""
+    if value < 0:
+        return "负" + _zh_number(-value)
+    if value < 10:
+        return _zh_digit(value)
+    if value < 20:
+        return "十" + (_zh_digit(value % 10) if value % 10 else "")
+    if value < 100:
+        return _zh_digit(value // 10) + "十" + (_zh_digit(value % 10) if value % 10 else "")
+    if value < 1000:
+        hundreds, rest = divmod(value, 100)
+        out = _zh_digit(hundreds) + "百"
+        if rest == 0:
+            return out
+        if rest < 10:
+            return out + "零" + _zh_digit(rest)
+        return out + _zh_number(rest)
+    return "".join(_zh_digit(int(ch)) for ch in str(value))
+
+
+def detect_tts_language(text: str) -> str:
+    """Return the GSV-TTS-Lite language tag for a reply.
+
+    Japanese text always contains kana; a reply that is entirely Chinese
+    characters is treated as Chinese. GSV-TTS-Lite accepts ``ja``/``zh`` and
+    uses the matching frontend, so passing ``zh`` for Japanese was the reason
+    kana replies produced no audio and fell through to the Chinese SAPI voice.
+    """
+    for ch in text:
+        if "\u3040" <= ch <= "\u30ff":
+            return "ja"
+    return "zh"
+
+
+def normalize_miku_text(text: str, language: str = "zh") -> str:
+    """Make text safe for the GSV-TTS-Lite frontend.
+
+    The frontend intermittently returns "Text processing produced no valid
+    segments" for short date phrases such as ``今天是2026年12月3号。`` while
+    the same date written as ``2026年12月3日`` works. Spell dates/times out in
+    Chinese and drop characters the frontend cannot pronounce. This keeps the
+    reply on the Miku voice instead of falling back to Windows SAPI.
+    """
+    text = text.strip()
+    if not text:
+        return "はい" if language == "ja" else "好的"
+
+    if language == "zh":
+        # Dates and times: 2026年12月3号 -> 二零二六年十二月三日
+        text = re.sub(
+            r"(\d{4})\s*年",
+            lambda m: "".join(_zh_digit(int(ch)) for ch in m.group(1)) + "年",
+            text,
+        )
+        text = re.sub(r"(\d{1,2})\s*月", lambda m: _zh_number(int(m.group(1))) + "月", text)
+        text = re.sub(r"(\d{1,2})\s*[号日]", lambda m: _zh_number(int(m.group(1))) + "日", text)
+        text = re.sub(r"(\d{1,2})\s*点", lambda m: _zh_number(int(m.group(1))) + "点", text)
+        text = re.sub(r"(\d{1,2})\s*分", lambda m: _zh_number(int(m.group(1))) + "分", text)
+        # The LLM sometimes writes the day as ``五号`` instead of ``五日``. The
+        # GSV-TTS-Lite frontend rejects those Chinese-numeral date fragments with
+        # "Text processing produced no valid segments", which is what caused the
+        # date reply to fall back to Windows SAPI.
+        text = re.sub(r"([零〇一二三四五六七八九十两]+)\s*号", r"\1日", text)
+
+    # Markdown/emoji/control characters are not part of the voice model.
+    text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", text)
+    text = re.sub(r"[`*_#>|~\[\]{}]", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+
+    # The board splits replies on commas, so a sentence fragment can arrive
+    # ending in ``，``. The frontend needs a terminal punctuation mark.
+    text = re.sub(r"[，,、；;：:]+$", "。", text)
+    if text and text[-1] not in "。！？!?…":
+        text += "。"
+
+    return text or ("はい" if language == "ja" else "好的")
+
+
+def simplify_miku_text(text: str, language: str = "zh") -> str:
+    """Last-resort retry text: keep only characters the voice can pronounce."""
+    if language == "ja":
+        # Keep hiragana/katakana; stripping them was the second reason the
+        # Japanese retry still failed.
+        text = re.sub(
+            r"[^\u3040-\u30ff\u4e00-\u9fffA-Za-z0-9，。！？、,.!?;；:： ]", "", text
+        )
+    else:
+        text = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9，。！？、,.!?;；:： ]", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def add_clause_break(text: str) -> str:
+    """Insert a short pause after a leading adverb/conjunction.
+
+    The GSV-TTS-Lite frontend occasionally rejects a short sentence that starts
+    with a bare conjunction ("或者直接打开音乐播放。"). A comma after the first
+    phrase makes the frontend accept it without adding an audible filler word.
+    """
+    for prefix in (
+        "正好", "刚好", "恰好", "其实", "当然", "不过", "然后", "所以",
+        "因为", "如果", "或者", "还是", "另外", "还有",
+    ):
+        if text.startswith(prefix) and len(text) > len(prefix) + 1:
+            rest = text[len(prefix):]
+            if not rest.startswith(("，", ",", "。")):
+                return prefix + "，" + rest
+    return text
 
 
 class MikuTTS:
@@ -899,6 +1120,9 @@ class MikuTTS:
         self._checked = False
         self._import_error: str | None = None
         self._load_error: str | None = None
+        self.last_voice: str | None = None
+        self._last_use = 0.0
+        self._keepalive_stop = threading.Event()
 
     def available(self) -> bool:
         if not self.enabled:
@@ -930,9 +1154,36 @@ class MikuTTS:
                 self._infer_locked(engine, "你好，我是初音未来。", check_duration=False)
             self.ready = True
             print(f"Miku TTS ready: {self.ref_audio} (device={self.device})")
+            threading.Thread(
+                target=self._keepalive,
+                name="pc-agent-miku-keepalive",
+                daemon=True,
+            ).start()
         except Exception as exc:
             self._load_error = str(exc)
             print(f"Miku TTS preload failed: {exc}")
+
+    def _keepalive(self) -> None:
+        """Keep the CUDA context and GPT-SoVITS weights warm.
+
+        The first inference after a long idle period was taking 6+ seconds and
+        could leave the CUDA context in an error state, after which every TTS
+        request fell back to SAPI. A tiny periodic inference avoids both.
+        """
+        while not self._keepalive_stop.wait(180.0):
+            if not self.ready or self.engine is None:
+                continue
+            if (time.time() - self._last_use) < 120.0:
+                continue
+            if not self.lock.acquire(blocking=False):
+                continue
+            try:
+                self._infer_locked(self.engine, "你好，今天天气不错。", check_duration=False)
+                self._last_use = time.time()
+            except Exception as exc:
+                print(f"Miku TTS keepalive failed: {exc}")
+            finally:
+                self.lock.release()
 
     @staticmethod
     def _patch_v2_loader() -> None:
@@ -966,7 +1217,9 @@ class MikuTTS:
         self.engine = TTS(models_dir=self.models_dir, device=self.device)
         return self.engine
 
-    def _infer_locked(self, engine, text: str, check_duration: bool = True):
+    def _infer_locked(
+        self, engine, text: str, check_duration: bool = True, language: str = "zh"
+    ):
         attempts = [True, False] if self.gpt_model and self.sovits_model else [False]
         last_error = None
         clip = None
@@ -983,7 +1236,7 @@ class MikuTTS:
                     self.ref_audio,
                     self.prompt_text,
                     text,
-                    text_language="zh",
+                    text_language=language,
                     prompt_language="zh",
                     top_k=15,
                     top_p=0.9,
@@ -1009,20 +1262,42 @@ class MikuTTS:
             if not ch.isspace() and ch not in "，。！？、,.!?;；:："
         )
         duration = len(audio) / sample_rate if sample_rate else 0.0
-        if check_duration and duration < 0.10 * max(1, spoken_chars):
+        if check_duration and duration < max(0.30, 0.05 * max(1, spoken_chars)):
             raise ValueError(
                 f"Miku output is implausibly short ({duration:.2f}s for {spoken_chars} chars)"
             )
         return audio, sample_rate
 
     def synthesize(self, text: str) -> bytes:
-        text = text.strip()
+        language = detect_tts_language(text)
+        text = normalize_miku_text(text, language=language)
         if not text:
             raise ValueError("empty TTS text")
         with self.lock:
             engine = self._ensure_engine()
-            audio, sample_rate = self._infer_locked(engine, text)
+            try:
+                audio, sample_rate = self._infer_locked(
+                    engine, text, language=language
+                )
+            except Exception as first_error:
+                # A transient frontend failure on a date/phrase should not
+                # immediately downgrade the reply to SAPI. Try once with a
+                # stricter character set.
+                retry = simplify_miku_text(text, language=language)
+                if not retry:
+                    raise
+                if retry == text:
+                    # Retry even when the character set did not change: the
+                    # frontend failure can be transient. If it keeps rejecting
+                    # a short clause, a comma after the leading phrase gives
+                    # the frontend a segment without adding a spoken "嗯".
+                    retry = add_clause_break(text) if language == "zh" else text
+                print(f"Miku retry with adjusted text after: {first_error}")
+                audio, sample_rate = self._infer_locked(
+                    engine, retry, language=language
+                )
             self.ready = True
+            self._last_use = time.time()
         return _audio_to_16k_wav(audio, sample_rate)
 
     def describe(self) -> str:
@@ -1079,10 +1354,22 @@ def synthesize_tts(
         and len(text) <= MIKU_MAX_CHARS
     ):
         try:
-            return miku.synthesize(text), MIKU_VOICE_NAME
+            wav = miku.synthesize(text)
+            miku.last_voice = MIKU_VOICE_NAME
+            return wav, MIKU_VOICE_NAME
         except Exception as exc:
             print(f"Miku TTS failed; falling back to SAPI: {exc}")
-    return synthesize_wav(text, voice), voice or DEFAULT_TTS_VOICE
+            if miku is not None:
+                miku.last_voice = f"SAPI fallback ({exc})"
+    # If the Miku model rejects a Japanese reply, the Chinese SAPI voice
+    # cannot pronounce it. Use the installed Japanese voice instead.
+    if detect_tts_language(text) == "ja":
+        fallback_voice = DEFAULT_JA_TTS_VOICE
+    else:
+        fallback_voice = voice or DEFAULT_TTS_VOICE
+    if miku is not None:
+        miku.last_voice = f"SAPI ({fallback_voice})"
+    return synthesize_wav(text, fallback_voice), fallback_voice
 
 
 class AgentConfig:
@@ -1104,6 +1391,10 @@ class AgentConfig:
         self.model = args.model.strip() or DEFAULT_MODEL
         self.system_prompt = args.system_prompt.strip()
         self.tts_voice = args.tts_voice.strip()
+        self.relay_token = (args.relay_token or "").strip()
+        self.allowed_clients = {
+            client.strip() for client in (args.allow_client or []) if client.strip()
+        }
 
 
 class AgentHTTPServer(ThreadingHTTPServer):
@@ -1137,6 +1428,22 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
     @property
     def sampler(self) -> "Sampler":
         return self.server.sampler  # type: ignore[attr-defined]
+
+    def _client_allowed(self) -> bool:
+        allowed = self.config.allowed_clients
+        return not allowed or (self.client_address[0] in allowed)
+
+    def _authorized(self) -> bool:
+        token = self.config.relay_token
+        if not token:
+            return True
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth == f"Bearer {token}":
+            return True
+        return (self.headers.get("X-Relay-Token") or "").strip() == token
+
+    def _reject_unauthorized(self) -> None:
+        self._send_json(401, {"error": {"message": "unauthorized"}})
 
     def _send_bytes(
         self, status: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None
@@ -1180,7 +1487,10 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         miku = self.config.miku
         use_miku = self.config.tts_mode in ("auto", "miku") and miku is not None and miku.available()
         if use_miku and miku is not None:
-            return miku.describe(), MIKU_VOICE_NAME
+            backend = miku.describe()
+            if miku.last_voice and miku.last_voice != MIKU_VOICE_NAME:
+                backend = f"{backend} [last: {miku.last_voice}]"
+            return backend, miku.last_voice or MIKU_VOICE_NAME
         return "windows-sapi", self.config.tts_voice or DEFAULT_TTS_VOICE
 
     def _status_payload(self) -> dict:
@@ -1199,6 +1509,8 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             "tts_voice": tts_voice,
             "http_port": self.config.http_port,
             "base_url": self.config.base_url,
+            "relay_auth": bool(self.config.relay_token),
+            "allowed_clients": sorted(self.config.allowed_clients),
         }
 
     def _config_payload(self) -> dict:
@@ -1276,6 +1588,12 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
+        # GET endpoints stay open for the status page and the System Monitor.
+        # Every POST can spend the DeepSeek key or run a local model, so require
+        # both the shared token and (optionally) an allow-listed board IP.
+        if not self._client_allowed() or not self._authorized():
+            self._reject_unauthorized()
+            return
         body = self._read_body()
         if body is None:
             return
@@ -1451,7 +1769,8 @@ li {{ margin: 0.25rem 0; }}
 ({status['monitor_age_s'] if status['monitor_age_s'] is not None else '-'} s old).
 DeepSeek key: <strong>{key_state}</strong>. ASR: <strong>{html.escape(str(status['asr']))}</strong>.
 TTS: <strong>{html.escape(str(status['tts_voice']))}</strong>.
-Model: <strong>{html.escape(str(status['model']))}</strong>.</p>
+Model: <strong>{html.escape(str(status['model']))}</strong>.
+Relay auth: <strong>{'on' if status['relay_auth'] else 'off'}</strong>.</p>
 <h2>Device IP and port</h2>
 <p>Open <em>AI 语音助手 → 设置</em> (or the System Monitor's 设置 button) and enter
 the IP and port of one of these:</p>
@@ -1462,9 +1781,9 @@ optional system prompt are configured here on the PC.</p>
 <ul>
 <li><code>GET /monitor</code> — PC health JSON for the System Monitor</li>
 <li><code>GET /v1/config</code> — model/ASR settings currently served</li>
-<li><code>POST /v1/tools/asr</code> — WAV speech recognition</li>
-<li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy</li>
-<li><code>POST /v1/tts</code> - local Miku / SAPI speech synthesis (16 kHz WAV)</li>
+<li><code>POST /v1/tools/asr</code> — WAV speech recognition (bearer token required)</li>
+<li><code>POST /v1/chat/completions</code> — DeepSeek chat proxy (bearer token required)</li>
+<li><code>POST /v1/tts</code> - local Miku / SAPI speech synthesis (16 kHz WAV, bearer token required)</li>
 </ul>
 <h2>Notes</h2>
 <p>If the board cannot connect, allow Python through Windows Firewall on the
@@ -1604,6 +1923,18 @@ def main() -> None:
         "--http-port", type=int, default=DEFAULT_HTTP_PORT, help="HTTP port used by the board"
     )
     parser.add_argument(
+        "--relay-token",
+        default=os.environ.get("PC_AGENT_TOKEN", DEFAULT_RELAY_TOKEN),
+        help="shared bearer token required by POST /v1/* (default: local; empty disables auth)",
+    )
+    parser.add_argument(
+        "--allow-client",
+        action="append",
+        default=[],
+        metavar="IP",
+        help="only accept POST requests from this board IP (repeatable)",
+    )
+    parser.add_argument(
         "--base-url",
         default=DEFAULT_DEEPSEEK_BASE,
         help="upstream AI base URL (DeepSeek by default)",
@@ -1680,7 +2011,11 @@ def main() -> None:
         default=DEFAULT_ASR_MODEL,
         help=f"faster-whisper model name or local path (default: {DEFAULT_ASR_MODEL})",
     )
-    parser.add_argument("--asr-language", default="zh", help="ASR language code")
+    parser.add_argument(
+        "--asr-language",
+        default="auto",
+        help="ASR language code (default: auto for Chinese + Japanese; use zh/ja to force one)",
+    )
     parser.add_argument(
         "--asr-device", default="cuda", help="faster-whisper device: auto, cpu, cuda"
     )

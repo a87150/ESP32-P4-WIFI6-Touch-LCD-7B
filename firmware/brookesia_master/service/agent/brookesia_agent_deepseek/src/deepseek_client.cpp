@@ -21,15 +21,16 @@ namespace {
 
 constexpr const char *TAG = "DEEPSEEK_CLIENT";
 constexpr const char *DEFAULT_BASE_URL = "https://api.deepseek.com";
-constexpr int HTTP_TIMEOUT_MS = 30000;
+constexpr int HTTP_TIMEOUT_MS = 15000;
 constexpr size_t HTTP_BUFFER_SIZE = 4096;
 constexpr int MAX_TOOL_ROUNDS = 3;
 constexpr size_t MAX_HISTORY_MESSAGES = 8;
 
 constexpr const char *SYSTEM_PROMPT =
     "你是运行在 ESP32-P4 触屏设备上的语音助手。"
-    "请用简短、自然、口语化的中文回答，尽量控制在两句话以内，"
+    "请用简短、自然、口语化的语言回答，尽量控制在两句话以内，"
     "不要使用 Markdown、列表、代码块或表情符号。"
+    "用户说中文就用中文回答，用户说日语就用日语回答；不要翻译成另一种语言。"
     "当用户要求打开应用、调节音量或调节屏幕亮度时，必须调用相应的工具，不要只描述操作。"
     "当用户问时间或日期时，必须调用 get_time；问天气时调用 get_weather，"
     "用户说了城市就把城市放进 location，没说就留空。"
@@ -104,7 +105,8 @@ esp_err_t http_event_handler(esp_http_client_event_t *evt)
 
 bool http_post(
     const std::string &url, const std::string &api_key, const std::string &content_type,
-    const void *body, size_t body_size, std::string &response, std::string &error
+    const void *body, size_t body_size, std::string &response, std::string &error,
+    int timeout_ms = HTTP_TIMEOUT_MS
 )
 {
     response.clear();
@@ -113,7 +115,7 @@ bool http_post(
     config.url = url.c_str();
     config.event_handler = http_event_handler;
     config.user_data = &response;
-    config.timeout_ms = HTTP_TIMEOUT_MS;
+    config.timeout_ms = timeout_ms;
     config.buffer_size = HTTP_BUFFER_SIZE;
     config.buffer_size_tx = HTTP_BUFFER_SIZE;
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
@@ -287,7 +289,7 @@ bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, 
     std::string response;
     const bool ok = http_post(
                         asr_url(), api_key_, "multipart/form-data; boundary=" + boundary,
-                        body, body_size, response, error
+                        body, body_size, response, error, 10000
                     );
     heap_caps_free(body);
     if (!ok) {
@@ -302,11 +304,11 @@ bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, 
     text = get_string(root, "text");
     cJSON_Delete(root);
     if (text.empty()) {
-        error = "ASR response has no text";
-        if (!response.empty()) {
-            error += ": " + response.substr(0, 200);
-        }
-        return false;
+        /* The PC agent intentionally returns an empty transcript when it
+         * filters a known Whisper hallucination (for example "词曲 李宗盛").
+         * That is "no usable speech", not an ASR/network failure; let the
+         * agent end a follow-up quietly instead of showing an error. */
+        return true;
     }
     return true;
 }
@@ -334,7 +336,7 @@ bool Client::synthesize(const std::string &text, std::vector<uint8_t> &pcm, std:
 
     std::string response;
     const bool ok = http_post(
-                        tts_url(), api_key_, "application/json", body, strlen(body), response, error
+                        tts_url(), api_key_, "application/json", body, strlen(body), response, error, 15000
                     );
     cJSON_free(body);
     if (!ok) {
@@ -413,7 +415,7 @@ bool Client::chat(const std::string &user_text, std::string &reply, std::string 
 
         std::string response;
         const bool request_ok = http_post(
-                                    chat_url(), api_key_, "application/json", body, strlen(body), response, error
+                                    chat_url(), api_key_, "application/json", body, strlen(body), response, error, 10000
                                 );
         cJSON_free(body);
         if (!request_ok) {

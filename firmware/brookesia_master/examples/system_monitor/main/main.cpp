@@ -128,11 +128,22 @@ void start_reset_reason_reporter()
 
 } // namespace
 
+#if CONFIG_C6_OTA_ON_BOOT
+bool c6_ota_boot_try(void);
+#endif
+
 extern "C" void app_main(void)
 {
     BROOKESIA_LOGI("\n\n=== System Monitor (Brookesia 0.8) ===\n");
 
     record_reset_reason();
+
+#if CONFIG_C6_OTA_ON_BOOT
+    /* One-shot C6 updater for bringing the co-processor firmware in sync with
+       the host. It restarts on success and returns on no-op/failure. */
+    (void)c6_ota_boot_try();
+#endif
+
     start_reset_reason_reporter();
 
     /* Bring up the on-board ESP32-C6 BLE controller (advertising + GAP scan). */

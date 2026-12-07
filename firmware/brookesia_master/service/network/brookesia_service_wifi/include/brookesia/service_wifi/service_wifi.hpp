@@ -292,7 +292,9 @@ private:
 
     bool is_auto_connect_allowed();
     bool schedule_auto_connect();
-    bool schedule_auto_connect_retry();
+    bool schedule_auto_connect_retry(uint32_t delay_ms);
+    bool schedule_restart_reconnect();
+    uint32_t get_connect_retry_delay_ms() const;
     void stop_auto_connect_task();
     bool trigger_auto_connect();
     bool trigger_connect_to_ap(const ConnectApInfo &ap_info);
@@ -315,6 +317,8 @@ private:
 
     ConnectApInfo connecting_ap_info_{};
     uint8_t connect_retries_ = 0;
+    uint32_t consecutive_connect_failures_ = 0;
+    bool restart_reconnect_pending_ = false;
     std::queue<GeneralAction> general_action_pending_queue_;
     std::queue<GeneralAction> general_action_ready_queue_;
     lib_utils::TaskSchedulerTaskId general_action_queue_processing_task_ = 0;

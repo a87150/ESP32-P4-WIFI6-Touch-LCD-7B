@@ -6,8 +6,10 @@
 #include "brookesia/agent_device_tools/tools.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <exception>
+#include <limits>
 #include <string>
 #include <variant>
 
@@ -99,6 +101,36 @@ bool get_number_arg(const cJSON *args, const char *key, double &value)
     return true;
 }
 
+/* ListApps serializes AppId (uint32_t) as a boost::json uint64. Calling
+ * as_int64() on that value asserts in debug builds and is undefined in release
+ * builds, so accept every numeric representation explicitly. */
+bool get_json_integer(const boost::json::value &value, int64_t &result)
+{
+    if (value.is_int64()) {
+        result = value.as_int64();
+        return true;
+    }
+    if (value.is_uint64()) {
+        const auto unsigned_value = value.as_uint64();
+        if (unsigned_value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+            return false;
+        }
+        result = static_cast<int64_t>(unsigned_value);
+        return true;
+    }
+    if (value.is_double()) {
+        const double number = value.as_double();
+        if (!std::isfinite(number) ||
+                (number < static_cast<double>(std::numeric_limits<int64_t>::min())) ||
+                (number > static_cast<double>(std::numeric_limits<int64_t>::max()))) {
+            return false;
+        }
+        result = static_cast<int64_t>(number);
+        return true;
+    }
+    return false;
+}
+
 int clamp_percent(double value)
 {
     int percent = static_cast<int>(value + (value >= 0 ? 0.5 : -0.5));
@@ -185,7 +217,9 @@ std::string tool_open_app(const cJSON *args)
         }
 
         if (matched) {
-            matched_app_id = app_id_it->value().as_int64();
+            if (!get_json_integer(app_id_it->value(), matched_app_id)) {
+                return make_result(false, "app list returned a non-integer app_id");
+            }
             break;
         }
     }

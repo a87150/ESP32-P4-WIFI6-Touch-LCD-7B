@@ -6,6 +6,12 @@
             "src": "launcher_icon.png",
             "width": 128,
             "height": 128
+        },
+        {
+            "id": "ai_background",
+            "src": "ai_background.jpg",
+            "width": 1024,
+            "height": 600
         }
     ]
 }

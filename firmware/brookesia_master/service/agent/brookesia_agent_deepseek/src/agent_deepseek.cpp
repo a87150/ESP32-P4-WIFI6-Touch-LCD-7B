@@ -6,17 +6,24 @@
 #include "brookesia/agent_deepseek/agent_deepseek.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <expected>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_tts.h"
 #include "esp_tts_voice_xiaole.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 extern "C" {
 /* Embedded by target_add_binary_data() in CMakeLists.txt. */
@@ -28,7 +35,12 @@ extern const uint8_t _binary_esp_tts_voice_data_xiaole_dat_end[];
 #include "brookesia/lib_utils/plugin.hpp"
 #include "brookesia/agent_manager/manager.hpp"
 #include "brookesia/agent_deepseek/macro_configs.h"
+#include "brookesia/agent_device_tools/tools.hpp"
+#include "brookesia/service_helper/media/audio.hpp"
+#include "brookesia/service_helper/media/display.hpp"
+#include "brookesia/service_manager/service/manager.hpp"
 #include "deepseek_client.hpp"
+#include "miku_kws.hpp"
 
 namespace esp_brookesia::agent {
 namespace {
@@ -37,14 +49,44 @@ constexpr const char *TAG = "DeepSeek";
 
 // 12 seconds of 16 kHz mono 16-bit PCM.
 constexpr size_t RECORD_MAX_BYTES = 12 * 16000 * 2;
-constexpr uint32_t SPEECH_RMS_THRESHOLD = 300;
-constexpr uint32_t SILENCE_RMS_THRESHOLD = 200;
-constexpr uint32_t SILENCE_MS = 1200;
+/* The AFE output on this board is much quieter than the raw microphone:
+ * a normal "Hi Miku" can peak around RMS 100-150 while the KWS still scores
+ * it above 0.9. The old 300/200 VAD gate rejected those turns as "No speech"
+ * immediately after a successful wake. Keep the speech gate below the KWS
+ * working range and the silence gate above the room floor (~40-50). */
+constexpr uint32_t SPEECH_RMS_THRESHOLD = 100;
+constexpr uint32_t SILENCE_RMS_THRESHOLD = 80;
+/* A natural pause after "Hi Miku" is often 1 s or more. 800 ms closed the
+ * first utterance before the command arrived, so the ASR only saw the wake
+ * word and the command was spoken while the board was busy uploading. */
+constexpr uint32_t SILENCE_MS = 1500;
 constexpr uint32_t MIN_SPEECH_MS = 200;
 constexpr uint32_t MAX_RECORD_MS = 12000;
-constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 20000;
+constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 6000;
+/* The speaker tail / codec pop when the follow-up microphone opens can be
+ * louder than SPEECH_RMS_THRESHOLD for one 20 ms frame.  That used to mark
+ * speech as started, then close the 6 s follow-up after only 800 ms of
+ * silence, so the user's second sentence was never recorded.  Ignore VAD
+ * onsets for the first 300 ms of a fresh (non-pre-roll) window. */
+constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
+/* Hard cap for a hands-free session. The 6 s follow-up timeout handles normal
+ * silence, but room noise / a noisy ASR transcript can otherwise keep opening
+ * new turns forever. After this much time without a new valid user command,
+ * the agent drops back to the local wake word. */
+constexpr uint64_t SESSION_IDLE_TIMEOUT_US = 60ULL * 1000ULL * 1000ULL;
+/* Do not let the spotter fire on the speaker tail or room echo immediately
+ * after a reply. */
+constexpr uint64_t KWS_SUPPRESS_AFTER_TURN_US = 1200ULL * 1000ULL;
 constexpr size_t MIN_PCM_BYTES = 16000 * 2 / 4; // 250 ms
 constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
+/* Two seconds of standby audio kept in PSRAM. The KWS fires after the wake
+ * word, so this covers the wake word plus the beginning of the command. */
+constexpr size_t PREROLL_RING_BYTES = 2 * 16000 * 2;
+/* The custom model measured 0.977 TPR / 0.019 FPR at 0.8. The live stream
+ * often produces 0.75-0.84 for a real "Hi Miku" when the speaker is a little
+ * farther away, so keep the local threshold permissive and let the ASR
+ * wake-word check reject false positives before any reply is generated. */
+constexpr float KWS_WAKE_THRESHOLD = 0.75f;
 
 /* TLS handshake + cJSON + TTS playback share this stack. */
 constexpr size_t WORKER_STACK = 24 * 1024;
@@ -53,8 +95,10 @@ constexpr unsigned int TTS_SPEED = 3;
 /* Spoken replies stay short even if the model ignores the prompt. The full
  * text is still shown in the UI; this only bounds local synthesis time. */
 constexpr size_t MAX_TTS_CODEPOINTS = 90;
-/* Let the speaker tail drain before reopening the microphone. */
-constexpr uint32_t TTS_TAIL_MS = 350;
+/* Let the speaker tail drain before reopening the microphone. The decoder
+ * queue is drained explicitly in play_tts_pipelined(); this only covers the
+ * last codec/I2S buffer. */
+constexpr uint32_t TTS_TAIL_MS = 300;
 
 /* esp-tts xiaole has no "long" pause syllable. Its parser asserts instead of
  * returning an error when it sees sentence-ending punctuation such as the
@@ -174,7 +218,256 @@ uint32_t frame_rms(const uint8_t *data, size_t size)
     return static_cast<uint32_t>(std::sqrt(static_cast<double>(sum) / static_cast<double>(count)));
 }
 
+std::string to_lower_ascii(std::string text)
+{
+    for (auto &ch : text) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+bool contains_any(const std::string &text, std::initializer_list<const char *> needles)
+{
+    for (const auto *needle : needles) {
+        if (text.find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whisper often keeps the wake phrase at the start of the command. Strip the
+ * common spellings so the model never receives "Hi Miku" as the user's
+ * question and the session can end cleanly when only the wake word was
+ * captured. */
+std::string strip_wake_word(std::string text)
+{
+    const size_t begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string::npos) {
+        return text;
+    }
+    if (begin > 0) {
+        text.erase(0, begin);
+    }
+    const auto lower = to_lower_ascii(text);
+    static constexpr const char *kPrefixes[] = {
+        "hi miku", "hi, miku", "hey miku", "hey, miku",
+        "hi mike", "hi, mike", "hi mick", "hi, mick", "hi mic", "hi, mic",
+        "hi migu", "hi, migu",
+        /* Whisper frequently transliterates "Miku" as one of these in
+         * Chinese speech. Keeping them here makes the wake word strip work
+         * even when the PC ASR normalization is not available. */
+        "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
+        "嗨米库", "嗨，米库", "嗨 米库", "嗨米酷", "嗨，米酷", "嗨 米酷",
+        "嗨米咕", "嗨，米咕", "嗨 米咕",
+        /* Whisper's Japanese decoder writes the English wake word as katakana
+         * when the utterance is Japanese. */
+        "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",
+        "ヘイ、ミク", "ヘイミク", "ねえ、ミク", "ねえミク",
+    };
+    for (const auto *prefix : kPrefixes) {
+        const size_t length = std::strlen(prefix);
+        if (lower.compare(0, length, prefix) != 0) {
+            continue;
+        }
+        size_t cut = length;
+        static constexpr const char *kSeparators[] = {
+            " ", "\t", ",", ".", "!", "?", "，", "。", "！", "？", "、", "：", ":",
+        };
+        bool removed = true;
+        while (removed && (cut < text.size())) {
+            removed = false;
+            for (const auto *separator : kSeparators) {
+                const size_t separator_length = std::strlen(separator);
+                if (text.compare(cut, separator_length, separator) == 0) {
+                    cut += separator_length;
+                    removed = true;
+                    break;
+                }
+            }
+        }
+        return text.substr(cut);
+    }
+    return text;
+}
+
+/* The local spotter is intentionally sensitive and can fire on loud speech
+ * that is not the wake word (for example a conversation continuing after the
+ * user said "没事了"). For the first turn opened by the spotter, require the
+ * ASR transcript to contain a wake-word variant as well. UI-initiated turns
+ * are exempt because the user may press the on-screen button instead. */
+bool has_wake_word(const std::string &text)
+{
+    const auto lower = to_lower_ascii(text);
+    static constexpr const char *kMarkers[] = {
+        "miku", "mike", "mick", "migu", "hi mic", "hi, mic",
+        /* Whisper often transliterates "Miku" into Chinese. */
+        "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
+        "嗨米库", "嗨米酷", "嗨米咕",
+        /* Japanese katakana transcription of "Miku". */
+        "ミク",
+    };
+    for (const auto *marker : kMarkers) {
+        if (lower.find(marker) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool parse_percent(const std::string &text, int &value)
+{
+    /* Arabic digits first; Whisper normally returns these for numbers. */
+    for (size_t i = 0; i < text.size();) {
+        if ((text[i] >= '0') && (text[i] <= '9')) {
+            int parsed = 0;
+            size_t j = i;
+            while ((j < text.size()) && (text[j] >= '0') && (text[j] <= '9')) {
+                parsed = parsed * 10 + (text[j] - '0');
+                j++;
+                if (parsed > 1000) {
+                    break;
+                }
+            }
+            if ((parsed >= 0) && (parsed <= 100)) {
+                value = parsed;
+                return true;
+            }
+            i = j;
+        } else {
+            i++;
+        }
+    }
+
+    struct Digit {
+        const char *text;
+        int value;
+    };
+    static constexpr Digit kDigits[] = {
+        {"零", 0}, {"一", 1}, {"二", 2}, {"两", 2}, {"三", 3}, {"四", 4},
+        {"五", 5}, {"六", 6}, {"七", 7}, {"八", 8}, {"九", 9},
+    };
+
+    /* "百分之五十" means 50, not 100.  Parse only the part after 百分之. */
+    const auto percent_pos = text.find("百分之");
+    const std::string numeral_text = (percent_pos != std::string::npos)
+                                     ? text.substr(percent_pos + std::strlen("百分之"))
+                                     : text;
+
+    if (numeral_text.find("百") != std::string::npos) {
+        value = 100;
+        return true;
+    }
+    const auto ten = numeral_text.find("十");
+    if (ten != std::string::npos) {
+        int tens = 1;
+        int ones = 0;
+        for (const auto &digit : kDigits) {
+            const auto len = std::strlen(digit.text);
+            const auto pos = numeral_text.rfind(digit.text, ten);
+            if ((pos != std::string::npos) && (pos + len == ten)) {
+                tens = digit.value;
+                break;
+            }
+        }
+        const auto ten_len = std::strlen("十");
+        for (const auto &digit : kDigits) {
+            const auto len = std::strlen(digit.text);
+            if ((ten + ten_len + len <= numeral_text.size()) &&
+                    (numeral_text.compare(ten + ten_len, len, digit.text) == 0)) {
+                ones = digit.value;
+                break;
+            }
+        }
+        const int parsed = tens * 10 + ones;
+        if ((parsed >= 0) && (parsed <= 100)) {
+            value = parsed;
+            return true;
+        }
+    }
+    for (const auto &digit : kDigits) {
+        if (numeral_text.find(digit.text) != std::string::npos) {
+            value = digit.value;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool contains_kana(const std::string &text)
+{
+    for (size_t i = 0; i + 2 < text.size();) {
+        const auto first = static_cast<unsigned char>(text[i]);
+        if ((first & 0xF0) == 0xE0) {
+            const auto second = static_cast<unsigned char>(text[i + 1]);
+            const auto third = static_cast<unsigned char>(text[i + 2]);
+            if (((second & 0xC0) == 0x80) && ((third & 0xC0) == 0x80)) {
+                const uint32_t codepoint =
+                    ((first & 0x0F) << 12) | ((second & 0x3F) << 6) | (third & 0x3F);
+                if ((codepoint >= 0x3040) && (codepoint <= 0x30FF)) {
+                    return true;
+                }
+            }
+            i += 3;
+        } else if ((first & 0xE0) == 0xC0) {
+            i += 2;
+        } else if ((first & 0xF8) == 0xF0) {
+            i += 4;
+        } else {
+            i++;
+        }
+    }
+    return false;
+}
+
+bool is_exit_command(const std::string &text)
+{
+    const auto lower = to_lower_ascii(text);
+    /* "退出应用" is an app command, not a request to stop the voice session. */
+    if (contains_any(lower, {"应用", "程序", "app"}) && (lower.find("退出") != std::string::npos)) {
+        return false;
+    }
+    static const char *kPhrases[] = {
+        "退出", "结束", "再见", "拜拜", "不用了", "别听了",
+        "停止监听", "关闭助手", "关闭对话", "退出对话",
+        /* Natural ways to end a hands-free conversation. Keep these explicit
+         * full phrases; bare "好了" / "可以了" are too easy to confuse with
+         * device commands such as "好了，播放音乐". */
+        "没事了", "没有事了", "没什么事了", "没有了", "没什么了",
+        "不聊了", "不用聊了", "先这样", "就这样吧", "结束吧",
+        "可以结束了",
+        /* Japanese ways to end the session. Avoid bare "大丈夫" / "いい",
+         * which are also normal answers to a question. */
+        "さようなら", "さよなら", "バイバイ", "またね",
+        "もういいです", "もういいよ", "もう大丈夫", "もう終わり",
+        "終了して", "会話を終了", "聞かなくていい",
+        "exit", "quit", "goodbye", "bye", "stop listening", "that's all",
+    };
+    for (const auto *phrase : kPhrases) {
+        if (lower.find(phrase) != std::string::npos) {
+            return true;
+        }
+    }
+    /* Bare "关闭" / "停止" / "stop" are common exit commands, but they also
+     * appear in device commands such as "关闭屏幕" or "停止播放". */
+    if ((lower.find("关闭") != std::string::npos) &&
+            !contains_any(lower, {"屏幕", "音乐", "视频", "应用", "程序", "灯", "蓝牙", "wifi", "wi-fi", "音量", "亮度"})) {
+        return true;
+    }
+    if ((lower.find("停止") != std::string::npos) &&
+            !contains_any(lower, {"播放", "音乐", "视频", "录音", "计时", "闹钟"})) {
+        return true;
+    }
+    if ((lower.find("stop") != std::string::npos) &&
+            !contains_any(lower, {"music", "play", "video", "timer", "alarm"})) {
+        return true;
+    }
+    return false;
+}
+
 } // namespace
+
+Deepseek::~Deepseek() = default;
 
 std::string Deepseek::get_component_version()
 {
@@ -266,6 +559,15 @@ bool Deepseek::on_activate()
             return false;
         }
     }
+    if (preroll_ring_ == nullptr) {
+        preroll_ring_ = static_cast<uint8_t *>(
+                            heap_caps_malloc(PREROLL_RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                        );
+        if (preroll_ring_ == nullptr) {
+            ESP_LOGE(TAG, "Failed to allocate pre-roll buffer");
+            return false;
+        }
+    }
 
     auto client = std::make_shared<deepseek::Client>(
                       info.base_url.empty() ? "https://api.deepseek.com" : info.base_url,
@@ -286,14 +588,31 @@ bool Deepseek::on_startup()
     if (!ensure_worker()) {
         return false;
     }
+    if (miku_kws_ == nullptr) {
+        miku_kws_ = std::make_unique<MikuKws>();
+    }
+    if (!miku_kws_->start()) {
+        ESP_LOGE(TAG, "Failed to start local Hi Miku keyword spotter");
+        return false;
+    }
+    miku_kws_->reset();
     interrupt_ = false;
-    /* The microphone stays on only for the on-board WakeNet. No PCM is
+    reset_interrupted_speaking();
+    /* The microphone stays on only for the local Hi Miku spotter. No PCM is
      * recorded or uploaded until a local wake word opens one command turn. */
     conversation_active_ = false;
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    local_kws_turn_ = false;
+    last_user_activity_us_ = esp_timer_get_time();
+    kws_suppress_until_us_ = 0;
     running_ = true;
+    {
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        preroll_write_pos_ = 0;
+        preroll_total_ = 0;
+    }
 
     /* A previous session may have left terminal events set. `Stopped` in
      * particular makes Base::is_listening_disabled() true, which would leave
@@ -321,6 +640,11 @@ void Deepseek::on_shutdown()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    local_kws_turn_ = false;
+
+    if (miku_kws_ != nullptr) {
+        miku_kws_->stop();
+    }
 
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
@@ -339,6 +663,10 @@ bool Deepseek::on_sleep()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    local_kws_turn_ = false;
+    if (miku_kws_ != nullptr) {
+        miku_kws_->stop();
+    }
     (void)set_listening(false);
     trigger_general_event(GeneralEvent::Slept);
     return true;
@@ -348,19 +676,50 @@ bool Deepseek::on_wakeup()
 {
     trigger_general_event(GeneralEvent::Awake);
     if (running_.load()) {
-        /* AFE WakeStart queues the matching recording event, so do not reset
-         * the PCM buffer a second time here. */
+        reset_interrupted_speaking();
+        if (miku_kws_ != nullptr) {
+            (void)miku_kws_->start();
+            miku_kws_->reset();
+        }
+        /* A UI wake-up starts a command session. A local Hi Miku detection
+         * queues the matching recording event, so do not reset the PCM buffer
+         * a second time here. */
         awaiting_wake_ = false;
         conversation_active_ = true;
         wake_prompted_ = false;
         follow_up_turn_ = false;
+        /* UI wake-up: the user may press the button instead of saying the
+         * wake word, so the first ASR turn must not require it. */
+        local_kws_turn_ = false;
+        wake_detected_us_ = esp_timer_get_time();
+        last_user_activity_us_ = wake_detected_us_;
     }
     return true;
 }
 
 bool Deepseek::on_interrupt_speaking()
 {
+    /* Called for both playback interruption and the on-screen stop button.
+     * Cancel the whole turn, not just the audio: close a listening window and
+     * drop any in-flight ASR/chat request when the user presses stop. */
     interrupt_ = true;
+    playback_stop_ = true;
+    recording_ = false;
+    conversation_active_ = false;
+    awaiting_wake_ = true;
+    wake_prompted_ = false;
+    follow_up_turn_ = false;
+    local_kws_turn_ = false;
+    kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
+    if (miku_kws_ != nullptr) {
+        miku_kws_->reset();
+    }
+    (void)set_listening(false);
+    {
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        preroll_write_pos_ = 0;
+        preroll_total_ = 0;
+    }
     return true;
 }
 
@@ -391,7 +750,59 @@ void Deepseek::on_afe_event(service::dataflow::AudioAfeEvent event)
 
 bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
 {
-    if (!running_.load() || !recording_.load() || (data == nullptr) || (data_size < sizeof(int16_t))) {
+    if (!running_.load() || (data == nullptr) || (data_size < sizeof(int16_t))) {
+        return true;
+    }
+
+    /* Keep the last two seconds of standby audio. The spotter only fires after
+     * the wake word, so without this ring the recording would start too late
+     * and the VAD would see only silence (the "listening then immediately
+     * standby" symptom). Do not update during recording or playback. */
+    if ((preroll_ring_ != nullptr) && !recording_.load() && !is_speaking()) {
+        const uint8_t *src = data;
+        size_t len = data_size;
+        if (len > PREROLL_RING_BYTES) {
+            src += len - PREROLL_RING_BYTES;
+            len = PREROLL_RING_BYTES;
+        }
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        const size_t first = std::min(len, PREROLL_RING_BYTES - preroll_write_pos_);
+        memcpy(preroll_ring_ + preroll_write_pos_, src, first);
+        if (first < len) {
+            memcpy(preroll_ring_, src + first, len - first);
+        }
+        preroll_write_pos_ = (preroll_write_pos_ + len) % PREROLL_RING_BYTES;
+        preroll_total_ = std::min(preroll_total_ + len, PREROLL_RING_BYTES);
+    }
+
+    /* The local Hi Miku spotter consumes the AFE's direct 16 kHz stream while
+     * no command turn is active. It never uploads audio; only a detection
+     * opens a recording and reaches the PC. Do not run it during TTS: the AFE
+     * pipeline has no AEC reference, so the assistant's own voice (especially
+     * a reply that contains "Hi Miku") would retrigger the detector. The
+     * on-screen stop button is used to interrupt playback. */
+    const bool normal_wake = awaiting_wake_.load() && !is_speaking() && !recording_.load() &&
+                             !worker_busy_.load() &&
+                             (esp_timer_get_time() >= kws_suppress_until_us_.load());
+    if ((miku_kws_ != nullptr) && normal_wake) {
+        miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
+        miku_kws_->feed(data, data_size);
+        if (miku_kws_->take_detection() && awaiting_wake_.exchange(false)) {
+            wake_detected_us_ = esp_timer_get_time();
+            local_kws_turn_ = true;
+            Event ev{};
+            ev.type = EventType::WakeStart;
+            if (xQueueSend(event_queue_, &ev, 0) != pdTRUE) {
+                local_kws_turn_ = false;
+                awaiting_wake_ = true;
+                ESP_LOGW(TAG, "Wake event queue full");
+            } else {
+                ESP_LOGI(TAG, "Local Hi Miku detection queued");
+            }
+        }
+    }
+
+    if (!recording_.load()) {
         return true;
     }
 
@@ -408,10 +819,17 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     if (rms > max_rms_) {
         max_rms_ = rms;
     }
-    if (rms >= SPEECH_RMS_THRESHOLD) {
+    const bool vad_onset_guard = !speech_started_ && (record_ms_ < VAD_ONSET_GUARD_MS);
+    if ((rms >= SPEECH_RMS_THRESHOLD) && !vad_onset_guard) {
         if (!speech_started_) {
             const size_t frame_start = (pcm_length_ >= copy_size) ? (pcm_length_ - copy_size) : 0;
             pcm_start_ = (frame_start > PRE_ROLL_BYTES) ? (frame_start - PRE_ROLL_BYTES) : 0;
+            /* A new utterance resets the one-minute inactivity cap even
+             * before its ASR result arrives. */
+            last_user_activity_us_ = esp_timer_get_time();
+            if (!is_listening()) {
+                (void)set_listening(true);
+            }
             ESP_LOGI(TAG, "Speech detected: rms=%u", static_cast<unsigned>(rms));
         }
         speech_started_ = true;
@@ -423,13 +841,28 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
 
     const size_t available_pcm = pcm_length_ - pcm_start_;
     const bool end_of_speech = speech_started_ && (silence_ms_ >= SILENCE_MS);
+    /* A one-frame click is not an utterance.  Do not tear down the follow-up
+     * window for it; discard the blip and keep the microphone open until the
+     * normal 6 s no-speech timeout. */
+    if (end_of_speech && (speech_ms_ < MIN_SPEECH_MS)) {
+        ESP_LOGI(TAG, "Ignoring short VAD blip (%u ms); continue listening",
+                 static_cast<unsigned>(speech_ms_));
+        speech_started_ = false;
+        speech_ms_ = 0;
+        silence_ms_ = 0;
+        max_rms_ = 0;
+        pcm_length_ = 0;
+        pcm_start_ = 0;
+        (void)set_listening(false);
+        return true;
+    }
     /* After a local wake word, close the turn if the user does not start
-     * speaking. The agent then returns to on-board WakeNet. */
+     * speaking. The agent then returns to the local Hi Miku spotter. */
     const bool idle_timeout = !speech_started_ && !awaiting_wake_.load() &&
                               (record_ms_ >= NO_SPEECH_TIMEOUT_MS);
     /* MAX_RECORD_MS limits an actual utterance. It must not shorten the
      * no-speech follow-up window, otherwise the session ends after 12 s
-     * instead of the advertised 20 s. */
+     * instead of the advertised 6 s. */
     const bool record_timeout = speech_started_ && (record_ms_ >= MAX_RECORD_MS);
     const bool timed_out = record_timeout || idle_timeout;
     const bool buffer_full = (pcm_length_ >= RECORD_MAX_BYTES);
@@ -523,7 +956,17 @@ void Deepseek::worker_loop()
 {
     for (;;) {
         Event event{};
-        if (xQueueReceive(event_queue_, &event, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(event_queue_, &event, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            /* Backstop for a noisy room: the 6 s follow-up timeout normally
+             * closes the session, but repeated noise-triggered ASR turns can
+             * keep it open. After one minute without a real user command,
+             * drop back to the local wake word. Do not fire while the reply
+             * is being synthesized/played. */
+            if (running_.load() && conversation_active_.load() && !is_speaking() && !worker_busy_.load() &&
+                    (esp_timer_get_time() - last_user_activity_us_.load() >= SESSION_IDLE_TIMEOUT_US)) {
+                ESP_LOGI(TAG, "Session idle for 60 s; returning to wake word");
+                end_conversation("");
+            }
             continue;
         }
         if (!running_.load()) {
@@ -537,6 +980,7 @@ void Deepseek::worker_loop()
                 conversation_active_ = true;
                 wake_prompted_ = false;
                 follow_up_turn_ = false;
+                last_user_activity_us_ = esp_timer_get_time();
                 begin_recording();
             }
             break;
@@ -549,31 +993,22 @@ void Deepseek::worker_loop()
             process_utterance();
             break;
         case EventType::CancelRecording:
-            /* The first bare wake word gets one spoken acknowledgement plus a
-             * command window. A silent follow-up turn ends the conversation
-             * and returns to local WakeNet. */
+            /* No usable speech in this window. End the turn quietly and go
+             * back to the local Hi Miku spotter. Do not play a delayed "我在"
+             * prompt: it made the assistant sound like it was randomly
+             * talking to itself after a pause. */
             (void)set_listening(false);
-            if (!follow_up_turn_.load() && !wake_prompted_.exchange(true)) {
-                ESP_LOGI(TAG, "Wake word detected; prompting for command");
-                worker_busy_ = true;
-                if (running_.load() && !interrupt_.load()) {
-                    play_tts("我在");
-                }
-                worker_busy_ = false;
-                if (running_.load() && !interrupt_.load() && !recording_.load()) {
-                    follow_up_turn_ = true;
-                    awaiting_wake_ = false;
-                    conversation_active_ = true;
-                    begin_recording();
-                    break;
-                }
-            }
             conversation_active_ = false;
             awaiting_wake_ = true;
             follow_up_turn_ = false;
+            local_kws_turn_ = false;
             wake_prompted_ = false;
+            kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
+            if (miku_kws_ != nullptr) {
+                miku_kws_->reset();
+            }
             if (!recording_.load()) {
-                ESP_LOGI(TAG, "Conversation ended; waiting for wake word");
+                ESP_LOGI(TAG, "No speech; waiting for local wake word");
             }
             break;
         }
@@ -588,12 +1023,83 @@ void Deepseek::begin_recording()
     speech_ms_ = 0;
     silence_ms_ = 0;
     max_rms_ = 0;
+    preroll_speech_frames_ = 0;
     speech_started_ = false;
     interrupt_ = false;
+    playback_stop_ = false;
+    first_audio_us_ = 0;
+    if (miku_kws_ != nullptr) {
+        miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
+    }
+    /* A previous stop leaves Base::is_speaking_disabled() set; clear it so the
+     * reply of this new turn can be played. */
+    reset_interrupted_speaking();
+    /* Only the wake-triggered turn gets the pre-roll. Follow-up/re-listen
+     * windows must not replay the previous utterance or the TTS tail. */
+    if (!follow_up_turn_.load()) {
+        seed_preroll();
+        (void)set_listening(true);
+    } else {
+        /* The follow-up microphone is open, but do not show "聆听中" until
+         * the VAD actually hears a voice. Showing it for every idle 6 s
+         * follow-up window made the top-right status alternate between
+         * "待唤醒" and "聆听中" even when nobody was speaking. */
+        (void)set_listening(false);
+    }
     recording_ = true;
 
-    (void)set_listening(true);
     ESP_LOGI(TAG, "Recording started (listening=%d)", is_listening());
+}
+
+void Deepseek::seed_preroll()
+{
+    if ((preroll_ring_ == nullptr) || (pcm_buffer_ == nullptr)) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(preroll_mutex_);
+    const size_t total = preroll_total_;
+    if (total < MIN_PCM_BYTES) {
+        return;
+    }
+
+    const size_t start = (preroll_write_pos_ + PREROLL_RING_BYTES - total) % PREROLL_RING_BYTES;
+    const size_t first = std::min(total, PREROLL_RING_BYTES - start);
+    memcpy(pcm_buffer_, preroll_ring_ + start, first);
+    if (first < total) {
+        memcpy(pcm_buffer_ + first, preroll_ring_, total - first);
+    }
+    pcm_length_ = total;
+
+    /* Scan the pre-roll so the VAD knows the wake word was already spoken.
+     * Without this it waits for new speech, sees only the trailing silence,
+     * and cancels the turn immediately. */
+    constexpr size_t FRAME_BYTES = 320 * sizeof(int16_t); // 20 ms at 16 kHz
+    size_t speech_frames = 0;
+    for (size_t offset = 0; offset + FRAME_BYTES <= total; offset += FRAME_BYTES) {
+        const uint32_t rms = frame_rms(pcm_buffer_ + offset, FRAME_BYTES);
+        if (rms > max_rms_) {
+            max_rms_ = rms;
+        }
+        if (rms >= SPEECH_RMS_THRESHOLD) {
+            speech_frames++;
+        }
+    }
+    record_ms_ = static_cast<uint32_t>(total / sizeof(int16_t) * 1000 / 16000);
+    preroll_speech_frames_ = static_cast<uint32_t>(speech_frames);
+    /* seed_preroll() runs only after a local KWS detection, so the turn has
+     * speech evidence even when the AFE level is below the VAD gate. Mark it
+     * as speech immediately; otherwise a quiet "Hi Miku" opens a listening
+     * window, sees only the trailing silence, and is cancelled with
+     * "No speech" before the command is ever sent to ASR. */
+    speech_started_ = true;
+    speech_ms_ = MIN_SPEECH_MS;
+    pcm_start_ = 0;
+    ESP_LOGI(
+        TAG, "Pre-roll seeded: %u ms, speech_frames=%u, max rms %u",
+        static_cast<unsigned>(record_ms_), static_cast<unsigned>(speech_frames),
+        static_cast<unsigned>(max_rms_)
+    );
 }
 
 void Deepseek::finalize_recording()
@@ -622,14 +1128,16 @@ std::shared_ptr<deepseek::Client> Deepseek::get_client()
 void Deepseek::finish_turn()
 {
     /* Keep a wake-started conversation open for follow-up turns. The session
-     * ends only after the VAD silence timeout, then the local WakeNet takes
-     * over again. Nothing is uploaded while no one is speaking. */
+     * ends only after the VAD silence timeout, then the local Hi Miku spotter
+     * takes over again. Nothing is uploaded while no one is speaking. */
     vTaskDelay(pdMS_TO_TICKS(TTS_TAIL_MS));
     if (!running_.load() || interrupt_.load()) {
         conversation_active_ = false;
         awaiting_wake_ = true;
         wake_prompted_ = false;
         follow_up_turn_ = false;
+        local_kws_turn_ = false;
+        kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
         worker_busy_ = false;
         (void)set_listening(false);
         return;
@@ -639,15 +1147,171 @@ void Deepseek::finish_turn()
     awaiting_wake_ = false;
     wake_prompted_ = false;
     follow_up_turn_ = true;
+    local_kws_turn_ = false;
     worker_busy_ = false;
     ESP_LOGI(TAG, "Follow-up window open");
     begin_recording();
+}
+
+void Deepseek::end_conversation(const std::string &tts_text)
+{
+    recording_ = false;
+    conversation_active_ = false;
+    awaiting_wake_ = true;
+    wake_prompted_ = false;
+    follow_up_turn_ = false;
+    local_kws_turn_ = false;
+    kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
+    playback_stop_ = true;
+    if (miku_kws_ != nullptr) {
+        miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
+        miku_kws_->reset();
+    }
+    {
+        /* Drop the previous utterance / TTS tail so the next wake's pre-roll
+         * only contains the new "Hi Miku ..." audio. */
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        preroll_write_pos_ = 0;
+        preroll_total_ = 0;
+    }
+    (void)set_listening(false);
+
+    if (!tts_text.empty() && running_.load() && !interrupt_.load()) {
+        play_tts(tts_text);
+    }
+
+    worker_busy_ = false;
+    ESP_LOGI(TAG, "Conversation ended; waiting for local wake word");
+}
+
+bool Deepseek::handle_local_command(const std::string &text)
+{
+    const auto lower = to_lower_ascii(text);
+    const bool volume_intent = contains_any(
+                                   lower,
+                                   {"音量", "声音", "大声", "小声", "大点声", "小点声", "响一点", "轻一点",
+                                    "最大声", "最小声", "静音", "取消静音",
+                                    "volume", "sound", "louder", "quieter", "mute", "unmute"}
+                               );
+    const bool brightness_intent = contains_any(lower, {"亮度", "屏幕", "brightness", "screen bright", "display"});
+    if (!volume_intent && !brightness_intent) {
+        return false;
+    }
+
+    int number = 0;
+    const bool has_number = parse_percent(lower, number);
+    const bool up = contains_any(
+                        lower,
+                        {"大", "高", "响", "亮一点", "亮一些", "调亮", "太暗",
+                         "up", "louder", "increase", "raise", "brighter"}
+                    );
+    const bool down = contains_any(
+                          lower,
+                          {"小", "低", "轻", "暗一点", "暗一些", "调暗", "太亮",
+                           "down", "quieter", "decrease", "lower", "dimmer"}
+                      );
+    const bool maximum = contains_any(lower, {"最大", "最响", "max", "maximum"});
+    const bool minimum = contains_any(lower, {"最小", "最轻", "min", "minimum"});
+    const bool mute = contains_any(lower, {"静音", "mute"});
+    const bool unmute = contains_any(lower, {"取消静音", "unmute"});
+
+    if (volume_intent) {
+        int target = -1;
+        if (mute && !unmute) {
+            target = 0;
+        } else if (unmute) {
+            target = 50;
+        } else if (maximum) {
+            target = 100;
+        } else if (minimum) {
+            target = 5;
+        } else if (has_number) {
+            target = number;
+        } else if (up || down) {
+            int current = 50;
+            auto current_result = service::helper::AudioPlayback::call_function_sync<double>(
+                                      service::helper::AudioPlayback::FunctionId::GetVolume
+                                  );
+            if (current_result) {
+                current = static_cast<int>(current_result.value());
+            }
+            target = std::clamp(current + (up ? 15 : -15), 0, 100);
+        }
+        if (target >= 0) {
+            const std::string args = "{\"volume\":" + std::to_string(target) + "}";
+            const auto result = device_tools_execute("set_volume", args.c_str());
+            ESP_LOGI(TAG, "Local volume command '%s' -> %s", text.c_str(), result.c_str());
+            const bool ok = result.find("\"ok\":true") != std::string::npos;
+            const std::string confirmation = ok
+                                             ? ("音量已调到" + std::to_string(target) + "%")
+                                             : "音量设置失败";
+            (void)set_agent_speaking_text(confirmation);
+            play_tts(confirmation);
+            return true;
+        }
+    }
+
+    if (brightness_intent) {
+        int target = -1;
+        if (maximum) {
+            target = 100;
+        } else if (minimum) {
+            target = 5;
+        } else if (has_number) {
+            target = number;
+        } else if (up || down) {
+            int current = 50;
+            double output_id = 0.0;
+            auto outputs = service::helper::Display::call_function_sync<boost::json::array>(
+                               service::helper::Display::FunctionId::GetOutputs
+                           );
+            if (outputs) {
+                const auto &array = outputs.value();
+                if (!array.empty() && array.front().is_object()) {
+                    const auto &first = array.front().as_object();
+                    auto id_it = first.find("id");
+                    if (id_it != first.end()) {
+                        const auto &id_value = id_it->value();
+                        if (id_value.is_int64()) {
+                            output_id = static_cast<double>(id_value.as_int64());
+                        } else if (id_value.is_uint64()) {
+                            output_id = static_cast<double>(id_value.as_uint64());
+                        } else if (id_value.is_double()) {
+                            output_id = id_value.as_double();
+                        }
+                    }
+                }
+            }
+            auto brightness = service::helper::Display::call_function_sync<double>(
+                                  service::helper::Display::FunctionId::GetBacklightBrightness, output_id
+                              );
+            if (brightness) {
+                current = static_cast<int>(brightness.value());
+            }
+            target = std::clamp(current + (up ? 15 : -15), 0, 100);
+        }
+        if (target >= 0) {
+            const std::string args = "{\"brightness\":" + std::to_string(target) + "}";
+            const auto result = device_tools_execute("set_brightness", args.c_str());
+            ESP_LOGI(TAG, "Local brightness command '%s' -> %s", text.c_str(), result.c_str());
+            const bool ok = result.find("\"ok\":true") != std::string::npos;
+            const std::string confirmation = ok
+                                             ? ("亮度已调到" + std::to_string(target) + "%")
+                                             : "亮度设置失败";
+            (void)set_agent_speaking_text(confirmation);
+            play_tts(confirmation);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void Deepseek::process_utterance()
 {
     worker_busy_ = true;
     (void)set_listening(false);
+    turn_start_us_ = esp_timer_get_time();
 
     const size_t pcm_size = pcm_length_ - pcm_start_;
     const uint8_t *pcm = pcm_buffer_ + pcm_start_;
@@ -658,50 +1322,142 @@ void Deepseek::process_utterance()
     );
 
     if (pcm_size < MIN_PCM_BYTES) {
-        conversation_active_ = false;
-        worker_busy_ = false;
+        ESP_LOGW(TAG, "Utterance too short (%u bytes); returning to wake word",
+                 static_cast<unsigned>(pcm_size));
+        end_conversation("");
         return;
     }
 
     auto client = get_client();
     if (!client) {
         ESP_LOGE(TAG, "DeepSeek client is not available");
-        conversation_active_ = false;
-        worker_busy_ = false;
+        (void)set_agent_speaking_text("PC 服务未连接，请检查 WiFi");
+        end_conversation("");
         return;
     }
 
     std::string text;
     std::string error;
+    asr_start_us_ = esp_timer_get_time();
     if (!client->transcribe(pcm, pcm_size, text, error)) {
         ESP_LOGE(TAG, "ASR failed: %s", error.c_str());
-        (void)set_agent_speaking_text("语音识别失败");
-        play_tts("语音识别失败，请再说一次");
-        finish_turn();
+        /* Do not retry the same microphone window and do not call the PC TTS:
+         * a network failure would only add another timeout. Show the reason in
+         * the UI and return to local wake-word standby. */
+        (void)set_agent_speaking_text("语音识别失败，请检查网络");
+        end_conversation("");
+        return;
+    }
+    asr_end_us_ = esp_timer_get_time();
+    if (interrupt_.load()) {
+        ESP_LOGI(TAG, "Turn interrupted after ASR; returning to wake word");
+        end_conversation("");
         return;
     }
 
     ESP_LOGI(TAG, "ASR: %s", text.c_str());
 
+    /* A local KWS detection can be a false positive on loud speech (for
+     * example someone continuing to talk after "没事了"). Require the first
+     * wake-triggered transcript to still contain the wake phrase; otherwise
+     * drop the turn silently and return to standby without chatting or
+     * speaking. Follow-up turns are exempt because the session is already
+     * open, and UI-initiated turns are exempt because the button replaces the
+     * spoken wake word. */
+    if (!text.empty() && local_kws_turn_.load() && !follow_up_turn_.load() &&
+            !has_wake_word(text)) {
+        ESP_LOGW(TAG, "ASR has no wake word; ignoring false local wake");
+        end_conversation("");
+        return;
+    }
+
+    text = strip_wake_word(std::move(text));
     if (text.empty()) {
-        finish_turn();
+        /* The PC agent also returns an empty transcript after filtering a
+         * known Whisper hallucination. In a follow-up window that means the
+         * speaker had no usable command, so end the session instead of
+         * re-opening the microphone forever (which made the UI flicker
+         * between "待唤醒" and "聆听中"). */
+        if (follow_up_turn_.load()) {
+            ESP_LOGI(TAG, "No valid speech in follow-up; returning to wake word");
+            end_conversation("");
+            return;
+        }
+        /* On the wake-triggered turn the user may have said only "Hi Miku".
+         * Keep the microphone open once for the actual command without
+         * playing a spoken prompt or asking for a second wake word. If this
+         * next window is empty, the follow-up branch above ends the turn. */
+        ESP_LOGI(TAG, "Only the wake word was recognized; listening for the command");
+        conversation_active_ = true;
+        awaiting_wake_ = false;
+        follow_up_turn_ = true;
+        worker_busy_ = false;
+        begin_recording();
         return;
     }
 
     (void)set_user_speaking_text(text);
+    last_user_activity_us_ = esp_timer_get_time();
 
+    /* Explicit exit intent must stop the session immediately instead of
+     * opening another follow-up window. */
+    if (is_exit_command(text)) {
+        const std::string goodbye = contains_kana(text) ? "はい、さようなら" : "好的，再见";
+        (void)set_agent_speaking_text(goodbye);
+        end_conversation(goodbye);
+        return;
+    }
+
+    /* Volume and brightness are handled locally so they work even if the
+     * remote model decides not to call a tool. */
+    if (handle_local_command(text)) {
+        ESP_LOGI(
+            TAG, "PERF local asr_ms=%llu total_ms=%llu",
+            static_cast<unsigned long long>((asr_end_us_ - asr_start_us_) / 1000),
+            static_cast<unsigned long long>((esp_timer_get_time() - turn_start_us_) / 1000)
+        );
+        finish_turn();
+        return;
+    }
+
+    chat_start_us_ = esp_timer_get_time();
     std::string reply;
     if (!client->chat(text, reply, error)) {
         ESP_LOGE(TAG, "Chat failed: %s", error.c_str());
-        (void)set_agent_speaking_text("网络请求失败");
-        play_tts("网络请求失败，请稍后再试");
-        finish_turn();
+        (void)set_agent_speaking_text("网络请求失败，请检查网络");
+        end_conversation("");
+        return;
+    }
+    chat_end_us_ = esp_timer_get_time();
+    if (interrupt_.load()) {
+        ESP_LOGI(TAG, "Turn interrupted after chat; returning to wake word");
+        end_conversation("");
         return;
     }
 
     ESP_LOGI(TAG, "Reply: %s", reply.c_str());
     (void)set_agent_speaking_text(reply);
-    play_tts(reply);
+
+    /* Sentence-level pipeline: synthesize the next sentence while the
+     * previous one is still playing, so the first audio starts as early as
+     * possible. After the reply, keep the explicit wake-started session open
+     * for a short follow-up window. The user can ask a second question
+     * without repeating "Hi Miku"; silence closes the session and returns to
+     * the local spotter. */
+    play_tts_pipelined(reply);
+
+    const uint64_t now = esp_timer_get_time();
+    const uint64_t first_audio = (first_audio_us_ != 0) ? first_audio_us_ : now;
+    ESP_LOGI(
+        TAG,
+        "PERF turn vad_ms=%llu asr_ms=%llu chat_ms=%llu tts_ms=%llu first_audio_ms=%llu total_ms=%llu",
+        static_cast<unsigned long long>((turn_start_us_ - wake_detected_us_) / 1000),
+        static_cast<unsigned long long>((asr_end_us_ - asr_start_us_) / 1000),
+        static_cast<unsigned long long>((chat_end_us_ - chat_start_us_) / 1000),
+        static_cast<unsigned long long>(((first_audio_us_ != 0) ? (first_audio_us_ - tts_start_us_) : 0) / 1000),
+        static_cast<unsigned long long>((first_audio - turn_start_us_) / 1000),
+        static_cast<unsigned long long>((now - turn_start_us_) / 1000)
+    );
 
     finish_turn();
 }
@@ -743,13 +1499,260 @@ void Deepseek::play_tts(const std::string &text)
     for (size_t offset = 0; (offset < pcm.size()) && running_.load() && !interrupt_.load();
             offset += CHUNK_BYTES) {
         const size_t size = std::min(CHUNK_BYTES, pcm.size() - offset);
+        if (first_audio_us_ == 0) {
+            first_audio_us_ = esp_timer_get_time();
+        }
         if (!feed_audio_decoder_data(pcm.data() + offset, size)) {
             ESP_LOGW(TAG, "Failed to feed PC TTS audio");
             break;
         }
     }
 
+    if (running_.load() && !interrupt_.load()) {
+        if (!wait_for_audio_playback_drained(5000)) {
+            ESP_LOGW(TAG, "Timed out waiting for TTS playback to drain");
+        }
+    }
     (void)set_speaking(false);
+}
+
+std::vector<std::string> Deepseek::split_sentences(const std::string &text) const
+{
+    std::vector<std::string> sentences;
+    std::string current;
+    current.reserve(text.size());
+
+    static constexpr const char *kStops[] = {
+        "。", "！", "？", "；", "\n", ".", "!", "?", ";",
+    };
+    static constexpr const char *kSoftStops[] = {
+        "，", ",", "、",
+    };
+
+    size_t i = 0;
+    while (i < text.size()) {
+        bool matched = false;
+        for (const auto *stop : kStops) {
+            const size_t length = std::strlen(stop);
+            if (text.compare(i, length, stop) == 0) {
+                current.append(stop);
+                i += length;
+                const size_t begin = current.find_first_not_of(" \t\r\n");
+                const size_t end = current.find_last_not_of(" \t\r\n");
+                if (begin != std::string::npos) {
+                    sentences.push_back(current.substr(begin, end - begin + 1));
+                }
+                current.clear();
+                matched = true;
+                break;
+            }
+        }
+        if (matched) {
+            continue;
+        }
+
+        /* Do not split at commas. Separate TTS requests for short clauses
+         * leave audible gaps between them (and the PC voice frontend rejects
+         * some fragments such as "正好可以歇一歇。"). Keep the whole sentence
+         * so the voice model can produce natural prosody; the 96-byte
+         * fallback below still cuts very long replies into manageable chunks. */
+
+        current.push_back(text[i]);
+        ++i;
+
+        /* Keep the first TTS request short. If a sentence has no hard stop,
+         * split at the last comma once it gets long. */
+        if (current.size() >= 96) {
+            size_t cut = std::string::npos;
+            for (const auto *soft : kSoftStops) {
+                const size_t pos = current.rfind(soft);
+                if ((pos != std::string::npos) &&
+                        ((cut == std::string::npos) || (pos > cut))) {
+                    cut = pos + std::strlen(soft);
+                }
+            }
+            if (cut != std::string::npos) {
+                sentences.push_back(current.substr(0, cut));
+                current.erase(0, cut);
+            }
+        }
+    }
+
+    const size_t begin = current.find_first_not_of(" \t\r\n");
+    if (begin != std::string::npos) {
+        sentences.push_back(current.substr(begin));
+    }
+    return sentences;
+}
+
+void Deepseek::playback_task(void *arg)
+{
+    static_cast<Deepseek *>(arg)->playback_loop();
+    vTaskDelete(nullptr);
+}
+
+void Deepseek::playback_loop()
+{
+    constexpr size_t CHUNK_BYTES = 4096;
+    for (;;) {
+        TtsChunk chunk{};
+        if (xQueueReceive(tts_chunk_queue_, &chunk, portMAX_DELAY) != pdTRUE) {
+            break;
+        }
+        if (chunk.end) {
+            if (chunk.data != nullptr) {
+                heap_caps_free(chunk.data);
+            }
+            break;
+        }
+
+        if (!interrupt_.load() && !playback_stop_.load() && running_.load()) {
+            for (size_t offset = 0; offset < chunk.size; offset += CHUNK_BYTES) {
+                if (interrupt_.load() || playback_stop_.load() || !running_.load()) {
+                    break;
+                }
+                const size_t size = std::min(CHUNK_BYTES, chunk.size - offset);
+                if (first_audio_us_ == 0) {
+                    first_audio_us_ = esp_timer_get_time();
+                }
+                if (!feed_audio_decoder_data(chunk.data + offset, size)) {
+                    ESP_LOGW(TAG, "Failed to feed PC TTS audio");
+                    break;
+                }
+            }
+        }
+
+        if (chunk.data != nullptr) {
+            heap_caps_free(chunk.data);
+        }
+    }
+    xSemaphoreGive(playback_done_sem_);
+}
+
+void Deepseek::stop_playback()
+{
+    playback_stop_ = true;
+    if (tts_chunk_queue_ == nullptr) {
+        return;
+    }
+    TtsChunk chunk{};
+    while (xQueueReceive(tts_chunk_queue_, &chunk, 0) == pdTRUE) {
+        if (chunk.data != nullptr) {
+            heap_caps_free(chunk.data);
+        }
+    }
+}
+
+void Deepseek::play_tts_pipelined(const std::string &text)
+{
+    if (text.empty() || !running_.load() || interrupt_.load()) {
+        return;
+    }
+    auto client = get_client();
+    if (!client) {
+        ESP_LOGE(TAG, "Cannot synthesize speech without a PC client");
+        return;
+    }
+
+    const auto sentences = split_sentences(text);
+    if (sentences.empty()) {
+        return;
+    }
+
+    tts_chunk_queue_ = xQueueCreate(3, sizeof(TtsChunk));
+    playback_done_sem_ = xSemaphoreCreateBinary();
+    if ((tts_chunk_queue_ == nullptr) || (playback_done_sem_ == nullptr)) {
+        if (tts_chunk_queue_ != nullptr) {
+            vQueueDelete(tts_chunk_queue_);
+            tts_chunk_queue_ = nullptr;
+        }
+        if (playback_done_sem_ != nullptr) {
+            vSemaphoreDelete(playback_done_sem_);
+            playback_done_sem_ = nullptr;
+        }
+        play_tts(text);
+        return;
+    }
+
+    playback_stop_ = false;
+    first_audio_us_ = 0;
+    tts_start_us_ = esp_timer_get_time();
+    if (!set_speaking(true)) {
+        ESP_LOGW(TAG, "Failed to mark speaking");
+    }
+
+    if (xTaskCreate(
+                playback_task, "tts_play", 6144, this, 5, &playback_task_handle_
+            ) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create TTS playback task");
+        (void)set_speaking(false);
+        vQueueDelete(tts_chunk_queue_);
+        tts_chunk_queue_ = nullptr;
+        vSemaphoreDelete(playback_done_sem_);
+        playback_done_sem_ = nullptr;
+        play_tts(text);
+        return;
+    }
+
+    for (const auto &sentence : sentences) {
+        if (interrupt_.load() || playback_stop_.load() || !running_.load()) {
+            break;
+        }
+        std::vector<uint8_t> pcm;
+        std::string error;
+        if (!client->synthesize(sentence, pcm, error)) {
+            ESP_LOGW(TAG, "PC TTS failed for sentence: %s", error.c_str());
+            continue;
+        }
+        if (pcm.empty()) {
+            continue;
+        }
+
+        auto *data = static_cast<uint8_t *>(
+                         heap_caps_malloc(pcm.size(), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                     );
+        if (data == nullptr) {
+            ESP_LOGW(TAG, "Out of memory for TTS sentence (%u bytes)", static_cast<unsigned>(pcm.size()));
+            continue;
+        }
+        memcpy(data, pcm.data(), pcm.size());
+
+        TtsChunk chunk{};
+        chunk.data = data;
+        chunk.size = pcm.size();
+        chunk.end = false;
+        if (xQueueSend(tts_chunk_queue_, &chunk, pdMS_TO_TICKS(3000)) != pdTRUE) {
+            ESP_LOGW(TAG, "TTS playback queue full; dropping sentence");
+            heap_caps_free(data);
+            break;
+        }
+    }
+
+    TtsChunk end_chunk{};
+    end_chunk.end = true;
+    (void)xQueueSend(tts_chunk_queue_, &end_chunk, portMAX_DELAY);
+    (void)xSemaphoreTake(playback_done_sem_, portMAX_DELAY);
+
+    /* The playback task only queues chunks into the decoder. Wait until the
+     * decoder has actually consumed the reply, otherwise finish_turn() opens
+     * the follow-up microphone while the speaker is still talking and the
+     * board transcribes its own TTS. */
+    if (running_.load() && !interrupt_.load()) {
+        if (!wait_for_audio_playback_drained(5000)) {
+            ESP_LOGW(TAG, "Timed out waiting for TTS playback to drain");
+        }
+    }
+
+    playback_task_handle_ = nullptr;
+    vQueueDelete(tts_chunk_queue_);
+    tts_chunk_queue_ = nullptr;
+    vSemaphoreDelete(playback_done_sem_);
+    playback_done_sem_ = nullptr;
+    playback_stop_ = false;
+    (void)set_speaking(false);
+    if (miku_kws_ != nullptr) {
+        miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
+    }
 }
 
 #if BROOKESIA_AGENT_DEEPSEEK_ENABLE_AUTO_REGISTER

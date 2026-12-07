@@ -92,7 +92,8 @@
                                     },
                                     "style": {
                                         "textColor": "#c7d3e6",
-                                        "fontSize": "${constant.ai.font.status}"
+                                        "fontSize": "${constant.ai.font.status}",
+                                        "font": "${font.zh_CN}"
                                     },
                                     "placement": {
                                         "mode": "flow",
@@ -113,7 +114,8 @@
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
-                                "fontSize": "${constant.ai.font.title}"
+                                "fontSize": "${constant.ai.font.title}",
+                                "font": "${font.zh_CN}"
                             },
                             "placement": {
                                 "mode": "flow",
@@ -188,7 +190,8 @@
                                     },
                                     "style": {
                                         "textColor": "#8fa3bf",
-                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                        "fontSize": "${constant.ai.font.rowTitle}",
+                                        "font": "${font.zh_CN}"
                                     },
                                     "placement": {
                                         "mode": "flow",
@@ -229,7 +232,8 @@
                                             },
                                             "style": {
                                                 "textColor": "#f4f7fd",
-                                                "fontSize": "${constant.ai.font.rowValue}"
+                                                "fontSize": "${constant.ai.font.rowValue}",
+                                                "font": "${font.zh_CN}"
                                             },
                                             "bindings": {
                                                 "labelProps.text": "ai_server_host_value"
@@ -283,7 +287,8 @@
                                     },
                                     "style": {
                                         "textColor": "#8fa3bf",
-                                        "fontSize": "${constant.ai.font.rowTitle}"
+                                        "fontSize": "${constant.ai.font.rowTitle}",
+                                        "font": "${font.zh_CN}"
                                     },
                                     "placement": {
                                         "mode": "flow",
@@ -324,7 +329,8 @@
                                             },
                                             "style": {
                                                 "textColor": "#f4f7fd",
-                                                "fontSize": "${constant.ai.font.rowValue}"
+                                                "fontSize": "${constant.ai.font.rowValue}",
+                                                "font": "${font.zh_CN}"
                                             },
                                             "bindings": {
                                                 "labelProps.text": "ai_server_port_value"
@@ -352,7 +358,8 @@
                     },
                     "style": {
                         "textColor": "#6b7a90",
-                        "fontSize": "${constant.ai.font.hint}"
+                        "fontSize": "${constant.ai.font.hint}",
+                        "font": "${font.zh_CN}"
                     },
                     "bindings": {
                         "labelProps.text": "ai_settings_hint"

@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,12 +62,14 @@ private:
     void subscribe_agent_events();
     void start_conversation(system::core::AppContext &context);
     void stop_conversation(system::core::AppContext &context);
+    void interrupt_conversation(system::core::AppContext &context);
     void open_settings(system::core::AppContext &context);
     void close_settings(system::core::AppContext &context);
     void edit_field(system::core::AppContext &context, EditField field);
     void handle_keyboard_result(const system::core::KeyboardResult &result);
     void refresh_settings_ui(system::core::AppContext &context);
     void refresh_status(system::core::AppContext &context);
+    void apply_status_text(system::core::AppContext &context, const std::string &text);
     void set_status_text(system::core::AppContext &context, const std::string &text);
     void set_hint_text(system::core::AppContext &context, const std::string &text);
 
@@ -85,6 +88,10 @@ private:
     bool listening_ = false;
     bool thinking_ = false;
     std::string last_status_;
+    std::string pending_status_;
+    uint32_t pending_status_since_ms_ = 0;
+    uint32_t status_hold_until_ms_ = 0;
+    uint32_t thinking_since_ms_ = 0;
 };
 
 /**

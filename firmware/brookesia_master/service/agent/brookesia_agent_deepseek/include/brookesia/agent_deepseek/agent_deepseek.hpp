@@ -26,6 +26,8 @@ namespace deepseek {
 class Client;
 }
 
+class MikuKws;
+
 using DeepseekInfo = service::helper::Deepseek::Info;
 
 /**
@@ -33,8 +35,9 @@ using DeepseekInfo = service::helper::Deepseek::Info;
  *
  * The board is a thin audio/UI shell: it records locally, uploads the WAV to
  * the PC agent for ASR, runs the tool-enabled chat completion through the PC
- * proxy, and asks the PC to synthesize the reply. Wake-word detection is done
- * from the ASR transcript, so no local WakeNet model is required.
+ * proxy, and asks the PC to synthesize the reply. The local "Hi Miku" keyword
+ * spotter runs on the AFE's direct 16 kHz stream, so no WakeNet model is
+ * required and no audio leaves the board before a local detection.
  */
 class Deepseek: public Base {
 public:
@@ -77,11 +80,12 @@ public:
             },
             .fetch_data_size = 2048,
             .enable_afe = true,
-            .afe_wake_start_timeout_ms = 20000,
+            .afe_wake_start_timeout_ms = 6000,
             /* Disable the AFE's own end-of-wake timer. Otherwise it can fire
              * in the middle of a follow-up turn (it is not reset by each
-             * recording). The agent closes the session itself after 20 s of
-             * VAD silence, and WakeNet still detects the next wake word. */
+             * recording). The agent closes the session itself after 6 s of
+             * VAD silence, and the local Hi Miku spotter detects the next
+             * wake word. */
             .afe_wake_end_timeout_ms = 0,
         },
         .decoder = {
@@ -117,7 +121,7 @@ private:
           )
     {
     }
-    ~Deepseek() = default;
+    ~Deepseek();
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////// The following are the general interfaces which are inherited from the service::ServiceBase class /////////
@@ -166,14 +170,28 @@ private:
         EventType type;
     };
 
+    struct TtsChunk {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        bool end = false;
+    };
+
     bool validate_info(DeepseekInfo &info);
     bool init_tts();
     bool ensure_worker();
     void begin_recording();
+    void seed_preroll();
     void finalize_recording();
     void process_utterance();
     void finish_turn();
+    void end_conversation(const std::string &tts_text);
+    bool handle_local_command(const std::string &text);
     void play_tts(const std::string &text);
+    void play_tts_pipelined(const std::string &text);
+    static void playback_task(void *arg);
+    void playback_loop();
+    void stop_playback();
+    std::vector<std::string> split_sentences(const std::string &text) const;
     void reset_recording_state();
     std::shared_ptr<deepseek::Client> get_client();
 
@@ -188,19 +206,33 @@ private:
     std::atomic<bool> recording_{false};
     std::atomic<bool> interrupt_{false};
     std::atomic<bool> worker_busy_{false};
-    /* One local WakeNet detection opens a single command turn. After the
-     * reply, the agent returns to local wake-word detection and stops
-     * uploading audio. */
+    /* One local Hi Miku detection opens a command session. After the reply,
+     * the agent returns to local wake-word detection and stops uploading
+     * audio. */
     std::atomic<bool> conversation_active_{false};
-    /* True while only the on-board WakeNet is active. Cloud ASR is never
+    /* True while only the local Hi Miku spotter is active. Cloud ASR is never
      * reached in this state. */
     std::atomic<bool> awaiting_wake_{true};
-    /* A local wake word with no command gets one "我在" prompt and a short
-     * follow-up command window. This is not a background conversation. */
+    /* Kept for state bookkeeping. The old delayed "我在" prompt was removed:
+     * it fired after a long pause and sounded like random speech. */
     std::atomic<bool> wake_prompted_{false};
     /* True while a wake-started conversation is accepting follow-up turns.
-     * It ends after a period of silence, returning to local WakeNet. */
+     * It ends after a period of silence, returning to the local Hi Miku
+     * spotter. */
     std::atomic<bool> follow_up_turn_{false};
+    /* True only for the first turn opened by the local Hi Miku spotter. The
+     * spotter can false-fire on loud background speech, so the first ASR
+     * transcript must still contain a wake-word variant. UI-initiated sessions
+     * clear this flag and do not require the spoken wake word. */
+    std::atomic<bool> local_kws_turn_{false};
+    /* Last time a real user command was accepted (or the wake word opened the
+     * session). Used for the one-minute hands-free session cap. */
+    std::atomic<uint64_t> last_user_activity_us_{0};
+    /* Ignore the local spotter briefly after a reply so the speaker tail is
+     * not mistaken for a new "Hi Miku". */
+    std::atomic<uint64_t> kws_suppress_until_us_{0};
+
+    std::unique_ptr<MikuKws> miku_kws_;
 
     uint8_t *pcm_buffer_ = nullptr;
     size_t pcm_length_ = 0;
@@ -209,11 +241,42 @@ private:
     uint32_t speech_ms_ = 0;
     uint32_t silence_ms_ = 0;
     uint32_t max_rms_ = 0;
+    /* Number of 20 ms pre-roll frames above the VAD speech gate. Used to tell
+     * a real "Hi Miku" from a loud transient that produced an empty ASR
+     * result. */
+    uint32_t preroll_speech_frames_ = 0;
     bool speech_started_ = false;
+
+    /* Continuous ring of the standby microphone stream (2 s, PSRAM). The
+     * local spotter fires after the wake word has already been spoken, so the
+     * first recording window used to miss the beginning of the command and
+     * the VAD cancelled it as "no speech". On a wake we copy this ring into
+     * pcm_buffer_ and seed the VAD, so the whole "Hi Miku, ..." utterance is
+     * sent to ASR. */
+    uint8_t *preroll_ring_ = nullptr;
+    size_t preroll_write_pos_ = 0;
+    size_t preroll_total_ = 0;
+    std::mutex preroll_mutex_;
 
     uint8_t *tts_data_ = nullptr;
     void *tts_voice_ = nullptr;
     void *tts_ = nullptr;
+
+    /* Sentence-level TTS pipeline: the worker synthesizes the next sentence
+     * while the playback task feeds the current one to the decoder. */
+    QueueHandle_t tts_chunk_queue_ = nullptr;
+    TaskHandle_t playback_task_handle_ = nullptr;
+    SemaphoreHandle_t playback_done_sem_ = nullptr;
+    std::atomic<bool> playback_stop_{false};
+
+    uint64_t wake_detected_us_ = 0;
+    uint64_t turn_start_us_ = 0;
+    uint64_t asr_start_us_ = 0;
+    uint64_t asr_end_us_ = 0;
+    uint64_t chat_start_us_ = 0;
+    uint64_t chat_end_us_ = 0;
+    uint64_t tts_start_us_ = 0;
+    uint64_t first_audio_us_ = 0;
 
     std::mutex client_mutex_;
     std::shared_ptr<deepseek::Client> client_;

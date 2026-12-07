@@ -5,7 +5,7 @@ idf_component_register(
     SRCS ${SRCS}
     INCLUDE_DIRS "."
     EMBED_TXTFILES ${EMBEDDED_FILES}
-    REQUIRES nvs_flash esp_driver_usb_serial_jtag
+    REQUIRES nvs_flash esp_driver_usb_serial_jtag espressif__esp_hosted joltwallet__littlefs
 )
 
 get_property(brookesia_runtime_app_stage_targets GLOBAL PROPERTY BROOKESIA_RUNTIME_APP_STAGE_TARGETS)
