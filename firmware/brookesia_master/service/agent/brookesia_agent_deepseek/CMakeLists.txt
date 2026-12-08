@@ -22,19 +22,6 @@ idf_component_register(
     REQUIRES ${COMPONENT_REQUIRES}
 )
 
-#
-# Embed the Chinese TTS voice data (2.9 MB). The xiaole "voice set" library
-# only ships a template whose data pointer is NULL; the actual syllables live
-# in this .dat file and must be passed to esp_tts_voice_set_init().
-#
-set(DEEPSEEK_TTS_DATA
-    "${CMAKE_CURRENT_LIST_DIR}/../../../examples/system_monitor/managed_components/espressif__esp-sr/esp-tts/esp_tts_chinese/esp_tts_voice_data_xiaole.dat"
-)
-if(EXISTS "${DEEPSEEK_TTS_DATA}")
-    target_add_binary_data(${COMPONENT_LIB} "${DEEPSEEK_TTS_DATA}" BINARY)
-else()
-    message(WARNING "DeepSeek TTS voice data not found: ${DEEPSEEK_TTS_DATA}")
-endif()
 if(CONFIG_BROOKESIA_AGENT_DEEPSEEK_ENABLE_AUTO_REGISTER)
     set(BROOKESIA_AGENT_DEEPSEEK_PLUGIN_SYMBOL agent_deepseek_symbol)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE

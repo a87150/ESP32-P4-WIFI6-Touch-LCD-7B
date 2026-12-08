@@ -14,6 +14,7 @@ Full description (features, partition layout, media formats, known limitations):
 | `brookesia.system.super.shell` | vendored `system/brookesia_system_super` | Desktop, status bar, recents (CLEAR ALL), wallpaper, gestures |
 | `brookesia.general.settings` | vendored `app/brookesia_app_settings` | Wi-Fi (IP/MAC, auto-reconnect), Bluetooth (BLE scan), display, sound, time zone, language |
 | `brookesia.waveshare.system_monitor` | `components/brookesia_app_system_monitor` | Disk aggregate + 90 % alarm, CPU/GPU temperature in the ring centres, DISK I/O, `TEMP_ALARM_C = 90.0` → `HIGH!` |
+| `brookesia.waveshare.ai_voice` | `components/brookesia_app_ai_voice` | Local `Hi Miku` wake, continuous Chinese / Japanese conversation, PC-side ASR / chat / Miku TTS; never starts automatically |
 | `brookesia.waveshare.music` | `components/brookesia_app_music` | Opens on the player (no autoplay); a 320 dp drawer lists 5 tracks per page, WAV only, background playback, 300 dp cover + flowing waveform line, centred play / pause with volume−/+ buttons + sample rate / bit depth / bitrate / size |
 | `brookesia.waveshare.gallery` | `components/brookesia_app_gallery` | Opens on the first picture (no autoplay); a 320 dp drawer lists 5 rows per page (name, resolution, size); slideshow (4 s), format / depth, set wallpaper |
 | `brookesia.waveshare.video` | `components/brookesia_app_video` | Opens on the player (no autoplay); a 320 dp drawer lists 5 movies per page; MJPEG (concatenated JPEG), hardware decode, 12 fps, no audio, double-tap pause, centred play / pause with volume−/+ buttons |
@@ -58,6 +59,25 @@ The partition table at `0x8000` only needs flashing when `partitions.csv`
 changes (backups in `firmware/backups/`). Factory restore: flash
 `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` at `0x0`.
 
+## C6 coprocessor update (Wi-Fi / BLE)
+
+The factory C6 works with this firmware and normally reports version `0.0.0`;
+the host log `Version mismatch: Host [2.12.0] > Co-proc [0.0.0]` is harmless
+until a C6 update is actually needed. The factory C6 does **not** implement the
+2.12.x SDIO OTA RPC, so it cannot be updated over ESP-Hosted. Update it over
+the H4 UART header instead:
+
+- H4 is `SH1.0 4P`: pin 1 `C6_IO9`, pin 2 `GND`, pin 3 `C6_U0RXD`,
+  pin 4 `C6_U0TXD`.
+- Use a **3.3 V** USB-TTL adapter. Connect adapter `TXD` → pin 3,
+  adapter `RXD` → pin 4, adapter `GND` → pin 2. Never connect the adapter's
+  power pin.
+- Hold `C6_IO9` (pin 1) to `GND` only while flashing the C6. Put the P4 in
+  download mode (hold `BOOT`, plug power / reset, then release) so it does not
+  boot the UI.
+- Flash the C6 with the UART script from the C6 update bundle; do not run
+  `idf.py flash` on the whole chip.
+
 ## Assets
 
 Everything under `littlefs/` is packed into `build/storage.bin`, so reflash
@@ -92,10 +112,14 @@ speaker and HTTP client. ASR, DeepSeek chat and speech synthesis all happen on
 the PC agent. The microphone is used locally by a small log-mel CNN keyword
 spotter trained for `Hi Miku`; it runs on the AFE's direct 16 kHz stream and
 replaces WakeNet. No PCM is recorded or uploaded until that local wake word is
-detected. The flow is deliberately one-question-one-answer: after the reply the
-agent returns to the local spotter, and the user says `Hi Miku` again to ask
-another question. If only the wake word was heard, a 6-second command window is
-opened; silence ends it quietly. The PC agent now uses local models by default:
+detected. The session stays open after the reply, so follow-up questions work
+without repeating the wake word; say `没事了` / `没有事了` (or a Japanese exit
+phrase such as `さようなら`) to end it. If only the wake word was heard, a
+6-second command window is opened; silence ends it quietly. Audio is uploaded
+only for an active turn. Chinese and Japanese are detected automatically:
+Whisper transcribes the utterance and DeepSeek replies in the same language;
+Miku TTS speaks the reply, with a Japanese SAPI voice as fallback. The PC agent
+uses local models by default:
 
 - **ASR**: `faster-whisper large-v3` on CUDA. The model lives at
   `%LOCALAPPDATA%\esp32-p4-ai\faster-whisper-large-v3`; override it with

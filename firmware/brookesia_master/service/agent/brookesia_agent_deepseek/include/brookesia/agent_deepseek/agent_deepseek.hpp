@@ -168,6 +168,7 @@ private:
 
     struct Event {
         EventType type;
+        uint32_t generation;
     };
 
     struct TtsChunk {
@@ -177,7 +178,6 @@ private:
     };
 
     bool validate_info(DeepseekInfo &info);
-    bool init_tts();
     bool ensure_worker();
     void begin_recording();
     void seed_preroll();
@@ -190,7 +190,6 @@ private:
     void play_tts_pipelined(const std::string &text);
     static void playback_task(void *arg);
     void playback_loop();
-    void stop_playback();
     std::vector<std::string> split_sentences(const std::string &text) const;
     void reset_recording_state();
     std::shared_ptr<deepseek::Client> get_client();
@@ -258,16 +257,17 @@ private:
     size_t preroll_total_ = 0;
     std::mutex preroll_mutex_;
 
-    uint8_t *tts_data_ = nullptr;
-    void *tts_voice_ = nullptr;
-    void *tts_ = nullptr;
-
     /* Sentence-level TTS pipeline: the worker synthesizes the next sentence
      * while the playback task feeds the current one to the decoder. */
     QueueHandle_t tts_chunk_queue_ = nullptr;
     TaskHandle_t playback_task_handle_ = nullptr;
     SemaphoreHandle_t playback_done_sem_ = nullptr;
     std::atomic<bool> playback_stop_{false};
+
+    /* Bumped by a stop/sleep. Queued audio events carry the generation they
+     * were produced in, so a stale WakeStart cannot reopen the microphone
+     * after the user has already pressed stop. */
+    std::atomic<uint32_t> event_generation_{0};
 
     uint64_t wake_detected_us_ = 0;
     uint64_t turn_start_us_ = 0;

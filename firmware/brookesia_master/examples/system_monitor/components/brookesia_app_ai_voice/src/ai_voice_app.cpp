@@ -93,7 +93,7 @@ std::string general_state_text(const std::string &state)
 
 const char *provider_hint_text()
 {
-    return "本地唤醒「Hi Miku」；一问一答，回答完回到待唤醒；只唤醒未提问时等 6 秒命令";
+    return "本地唤醒「Hi Miku」；回答后可直接继续提问，说「没事了」结束；只唤醒未提问时等 6 秒命令";
 }
 
 } // namespace

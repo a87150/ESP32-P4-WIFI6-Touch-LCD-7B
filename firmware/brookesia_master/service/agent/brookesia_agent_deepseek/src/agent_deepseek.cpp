@@ -18,18 +18,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_tts.h"
-#include "esp_tts_voice_xiaole.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-
-extern "C" {
-/* Embedded by target_add_binary_data() in CMakeLists.txt. */
-extern const uint8_t _binary_esp_tts_voice_data_xiaole_dat_start[];
-extern const uint8_t _binary_esp_tts_voice_data_xiaole_dat_end[];
-}
 
 #include "brookesia/lib_utils/function_guard.hpp"
 #include "brookesia/lib_utils/plugin.hpp"
@@ -91,117 +83,10 @@ constexpr float KWS_WAKE_THRESHOLD = 0.75f;
 /* TLS handshake + cJSON + TTS playback share this stack. */
 constexpr size_t WORKER_STACK = 24 * 1024;
 constexpr UBaseType_t WORKER_PRIORITY = 5;
-constexpr unsigned int TTS_SPEED = 3;
-/* Spoken replies stay short even if the model ignores the prompt. The full
- * text is still shown in the UI; this only bounds local synthesis time. */
-constexpr size_t MAX_TTS_CODEPOINTS = 90;
 /* Let the speaker tail drain before reopening the microphone. The decoder
  * queue is drained explicitly in play_tts_pipelined(); this only covers the
  * last codec/I2S buffer. */
 constexpr uint32_t TTS_TAIL_MS = 300;
-
-/* esp-tts xiaole has no "long" pause syllable. Its parser asserts instead of
- * returning an error when it sees sentence-ending punctuation such as the
- * full-width question mark, so keep only characters the voice set can speak:
- * CJK characters, digits, and the supported short-pause comma. */
-void append_utf8(std::string &out, uint32_t codepoint)
-{
-    if (codepoint <= 0x7F) {
-        out.push_back(static_cast<char>(codepoint));
-    } else if (codepoint <= 0x7FF) {
-        out.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
-        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    } else if (codepoint <= 0xFFFF) {
-        out.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    }
-}
-
-std::string sanitize_tts_text(const std::string &text)
-{
-    constexpr const char *SHORT_PAUSE = "\xEF\xBC\x8C"; // full-width comma
-
-    std::string out;
-    out.reserve(text.size());
-    bool last_was_pause = false;
-    size_t spoken_codepoints = 0;
-
-    for (size_t i = 0; i < text.size();) {
-        const auto first = static_cast<unsigned char>(text[i]);
-        uint32_t codepoint = 0;
-        size_t length = 0;
-        if (first < 0x80) {
-            codepoint = first;
-            length = 1;
-        } else if ((first & 0xE0) == 0xC0) {
-            codepoint = first & 0x1F;
-            length = 2;
-        } else if ((first & 0xF0) == 0xE0) {
-            codepoint = first & 0x0F;
-            length = 3;
-        } else if ((first & 0xF8) == 0xF0) {
-            codepoint = first & 0x07;
-            length = 4;
-        } else {
-            i++;
-            continue;
-        }
-
-        if (i + length > text.size()) {
-            break;
-        }
-        bool valid = true;
-        for (size_t k = 1; k < length; k++) {
-            const auto next = static_cast<unsigned char>(text[i + k]);
-            if ((next & 0xC0) != 0x80) {
-                valid = false;
-                break;
-            }
-            codepoint = (codepoint << 6) | (next & 0x3F);
-        }
-        i += length;
-        if (!valid) {
-            continue;
-        }
-
-        if ((codepoint >= 0x4E00 && codepoint <= 0x9FFF) ||
-                (codepoint >= 0x3400 && codepoint <= 0x4DBF) ||
-                (codepoint >= '0' && codepoint <= '9')) {
-            if (spoken_codepoints >= MAX_TTS_CODEPOINTS) {
-                break;
-            }
-            append_utf8(out, codepoint);
-            last_was_pause = false;
-            spoken_codepoints++;
-        } else if (codepoint == 0xFF0C || codepoint == 0x3001 ||
-                   codepoint == 0x3002 || codepoint == 0xFF1F ||
-                   codepoint == 0xFF01 || codepoint == 0xFF1B ||
-                   codepoint == 0xFF1A || codepoint == '.' ||
-                   codepoint == '?' || codepoint == '!' ||
-                   codepoint == ';' || codepoint == ':') {
-            if (!out.empty() && !last_was_pause) {
-                out += SHORT_PAUSE;
-                last_was_pause = true;
-            }
-        }
-    }
-
-    const size_t pause_len = std::strlen(SHORT_PAUSE);
-    while (out.size() >= pause_len &&
-            out.compare(out.size() - pause_len, pause_len, SHORT_PAUSE) == 0) {
-        out.resize(out.size() - pause_len);
-    }
-    if (out.empty()) {
-        out = "好的";
-    }
-    return out;
-}
 
 uint32_t frame_rms(const uint8_t *data, size_t size)
 {
@@ -484,53 +369,8 @@ bool Deepseek::on_init()
         BROOKESIA_AGENT_DEEPSEEK_VER_MINOR, BROOKESIA_AGENT_DEEPSEEK_VER_PATCH
     );
 
-    /* The board is a thin shell: ASR, chat and TTS all run on the PC agent.
-     * Keep the local esp-tts blob linked for now, but never initialize it;
-     * the PC voice is the only playback path. */
+    /* The board is a thin shell: ASR, chat and TTS all run on the PC agent. */
     ESP_LOGI(TAG, "Voice output is rendered by the PC agent (/v1/tts)");
-
-    return true;
-}
-
-bool Deepseek::init_tts()
-{
-    if (tts_ != nullptr) {
-        return true;
-    }
-
-    const size_t tts_data_size = static_cast<size_t>(
-                                     _binary_esp_tts_voice_data_xiaole_dat_end -
-                                     _binary_esp_tts_voice_data_xiaole_dat_start
-                                 );
-    if (tts_data_ == nullptr) {
-        /* The voice template only carries the syllable table. The actual
-         * syllable audio is in the embedded .dat blob. Copy it to PSRAM so the
-         * TTS engine reads aligned, fast memory instead of flash-mapped rodata. */
-        tts_data_ = static_cast<uint8_t *>(
-                        heap_caps_malloc(tts_data_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
-                    );
-        if (tts_data_ == nullptr) {
-            ESP_LOGE(TAG, "Failed to allocate %u bytes for TTS voice data", static_cast<unsigned>(tts_data_size));
-            return false;
-        }
-        memcpy(tts_data_, _binary_esp_tts_voice_data_xiaole_dat_start, tts_data_size);
-    }
-    if (tts_voice_ == nullptr) {
-        tts_voice_ = esp_tts_voice_set_init(&esp_tts_voice_xiaole, tts_data_);
-        if (tts_voice_ == nullptr) {
-            ESP_LOGE(TAG, "Failed to init esp-tts voice set");
-            return false;
-        }
-        ESP_LOGI(TAG, "Loaded TTS voice data (%u bytes)", static_cast<unsigned>(tts_data_size));
-    }
-
-    if (tts_ == nullptr) {
-        tts_ = esp_tts_create(static_cast<esp_tts_voice_t *>(tts_voice_));
-        if (tts_ == nullptr) {
-            ESP_LOGE(TAG, "Failed to create esp-tts handle");
-            return false;
-        }
-    }
 
     return true;
 }
@@ -646,6 +486,7 @@ void Deepseek::on_shutdown()
         miku_kws_->stop();
     }
 
+    event_generation_++;
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
     }
@@ -666,6 +507,10 @@ bool Deepseek::on_sleep()
     local_kws_turn_ = false;
     if (miku_kws_ != nullptr) {
         miku_kws_->stop();
+    }
+    event_generation_++;
+    if (event_queue_ != nullptr) {
+        xQueueReset(event_queue_);
     }
     (void)set_listening(false);
     trigger_general_event(GeneralEvent::Slept);
@@ -714,6 +559,13 @@ bool Deepseek::on_interrupt_speaking()
     if (miku_kws_ != nullptr) {
         miku_kws_->reset();
     }
+    /* Drop events queued by the turn that is being cancelled. Without this a
+     * queued WakeStart can call begin_recording() after stop and reopen the
+     * microphone. */
+    event_generation_++;
+    if (event_queue_ != nullptr) {
+        xQueueReset(event_queue_);
+    }
     (void)set_listening(false);
     {
         std::lock_guard<std::mutex> lock(preroll_mutex_);
@@ -745,6 +597,7 @@ void Deepseek::on_afe_event(service::dataflow::AudioAfeEvent event)
     default:
         return;
     }
+    ev.generation = event_generation_.load();
     (void)xQueueSend(event_queue_, &ev, 0);
 }
 
@@ -785,13 +638,20 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
                              !worker_busy_.load() &&
                              (esp_timer_get_time() >= kws_suppress_until_us_.load());
     if ((miku_kws_ != nullptr) && normal_wake) {
+        const uint32_t detection_generation = event_generation_.load();
         miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
         miku_kws_->feed(data, data_size);
         if (miku_kws_->take_detection() && awaiting_wake_.exchange(false)) {
+            if (interrupt_.load() || (detection_generation != event_generation_.load())) {
+                awaiting_wake_ = true;
+                miku_kws_->reset();
+                return true;
+            }
             wake_detected_us_ = esp_timer_get_time();
             local_kws_turn_ = true;
             Event ev{};
             ev.type = EventType::WakeStart;
+            ev.generation = detection_generation;
             if (xQueueSend(event_queue_, &ev, 0) != pdTRUE) {
                 local_kws_turn_ = false;
                 awaiting_wake_ = true;
@@ -873,6 +733,7 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     recording_ = false;
 
     Event ev{};
+    ev.generation = event_generation_.load();
     if (speech_started_ && (speech_ms_ >= MIN_SPEECH_MS) && (available_pcm >= MIN_PCM_BYTES)) {
         ev.type = EventType::UtteranceReady;
     } else {
@@ -972,10 +833,14 @@ void Deepseek::worker_loop()
         if (!running_.load()) {
             continue;
         }
+        if (event.generation != event_generation_.load()) {
+            continue;
+        }
 
         switch (event.type) {
         case EventType::WakeStart:
-            if (!recording_.load() && !worker_busy_.load()) {
+            if ((event.generation == event_generation_.load()) &&
+                    !recording_.load() && !worker_busy_.load()) {
                 awaiting_wake_ = false;
                 conversation_active_ = true;
                 wake_prompted_ = false;
@@ -1110,6 +975,7 @@ void Deepseek::finalize_recording()
     recording_ = false;
 
     Event ev{};
+    ev.generation = event_generation_.load();
     const size_t available_pcm = pcm_length_ - pcm_start_;
     if (speech_started_ && (speech_ms_ >= MIN_SPEECH_MS) && (available_pcm >= MIN_PCM_BYTES)) {
         ev.type = EventType::UtteranceReady;
@@ -1175,6 +1041,13 @@ void Deepseek::end_conversation(const std::string &tts_text)
         preroll_total_ = 0;
     }
     (void)set_listening(false);
+
+    /* A new "Hi Miku" starts a fresh conversation. Keep history only within
+     * the continuous follow-up window, not across explicit exits/timeouts. */
+    auto client = get_client();
+    if (client) {
+        client->clear_history();
+    }
 
     if (!tts_text.empty() && running_.load() && !interrupt_.load()) {
         play_tts(tts_text);
@@ -1310,6 +1183,12 @@ bool Deepseek::handle_local_command(const std::string &text)
 void Deepseek::process_utterance()
 {
     worker_busy_ = true;
+    if (interrupt_.load()) {
+        /* Stop was pressed after finalize_recording() queued this event but
+         * before the worker picked it up. Do not upload a cancelled turn. */
+        end_conversation("");
+        return;
+    }
     (void)set_listening(false);
     turn_start_us_ = esp_timer_get_time();
 
@@ -1627,20 +1506,6 @@ void Deepseek::playback_loop()
         }
     }
     xSemaphoreGive(playback_done_sem_);
-}
-
-void Deepseek::stop_playback()
-{
-    playback_stop_ = true;
-    if (tts_chunk_queue_ == nullptr) {
-        return;
-    }
-    TtsChunk chunk{};
-    while (xQueueReceive(tts_chunk_queue_, &chunk, 0) == pdTRUE) {
-        if (chunk.data != nullptr) {
-            heap_caps_free(chunk.data);
-        }
-    }
 }
 
 void Deepseek::play_tts_pipelined(const std::string &text)

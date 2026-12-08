@@ -1,5 +1,5 @@
 version: "0.8.0"
-description: ESP-Brookesia DeepSeek turn-based voice agent with local esp-tts playback.
+description: ESP-Brookesia DeepSeek voice agent with PC-side ASR and TTS.
 url: https://github.com/espressif/esp-brookesia
 repository: https://github.com/espressif/esp-brookesia.git
 issues: https://github.com/espressif/esp-brookesia/issues

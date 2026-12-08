@@ -15,8 +15,6 @@
 #include "esp_netif.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_http_server.h"
-#include "lwip/sockets.h"
 #include "brookesia/hal_adaptor/macro_configs.h"
 #if !BROOKESIA_HAL_ADAPTOR_WIFI_BACKEND_ENABLE_DEBUG_LOG
 #   define BROOKESIA_LOG_DISABLE_DEBUG_TRACE 1
@@ -914,7 +912,6 @@ bool WifiEspBackend::do_connect(const wifi::ConnectApInfo &ap_info)
     BROOKESIA_CHECK_FALSE_RETURN(ap_info.is_valid(), false, "Invalid connecting AP info");
 
     BROOKESIA_LOGI("Connecting to %1%...", ap_info.ssid);
-    BROOKESIA_LOGD("With password: %1%", ap_info.password);
 
     wifi_config_t wifi_config = {
         .sta = get_station_config(ap_info),
