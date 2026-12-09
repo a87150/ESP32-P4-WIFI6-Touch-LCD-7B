@@ -18,6 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -83,8 +84,8 @@ constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 constexpr size_t PREROLL_RING_BYTES = 2 * 16000 * 2;
 /* The custom model measured 0.977 TPR / 0.019 FPR at 0.8. The live stream
  * often produces 0.75-0.84 for a real "Hi Miku" when the speaker is a little
- * farther away, so keep the local threshold permissive and let the ASR
- * wake-word check reject false positives before any reply is generated. */
+ * farther away, so keep the local threshold permissive. The local spotter is
+ * the authoritative gate; a rare false wake only costs one short ASR turn. */
 constexpr float KWS_WAKE_THRESHOLD = 0.75f;
 
 /* TLS handshake + cJSON + TTS playback share this stack. */
@@ -95,6 +96,13 @@ constexpr UBaseType_t WORKER_PRIORITY = 5;
  * last codec/I2S buffer. 600 ms also keeps the follow-up window from
  * recording the speaker's own tail as a "command". */
 constexpr uint32_t TTS_TAIL_MS = 600;
+
+/* A Wi-Fi blip can make esp-tls fail before the request reaches the PC. The
+ * command audio is still in pcm_buffer_, so wait for the link to come back
+ * and retry instead of ending the conversation. The task is USB-powered, so
+ * the delay is acceptable; the session idle timeout still bounds it. */
+constexpr int NETWORK_RETRY_COUNT = 10;
+constexpr uint32_t NETWORK_RETRY_DELAY_MS = 2000;
 
 uint32_t frame_rms(const uint8_t *data, size_t size)
 {
@@ -127,6 +135,12 @@ bool contains_any(const std::string &text, std::initializer_list<const char *> n
         }
     }
     return false;
+}
+
+bool is_connect_failure(const std::string &error)
+{
+    return (error.find("ESP_ERR_HTTP_CONNECT") != std::string::npos) ||
+           (error.find("Host is unreachable") != std::string::npos);
 }
 
 /* Whisper often keeps the wake phrase at the start of the command. Strip the
@@ -464,6 +478,13 @@ bool Deepseek::on_startup()
     last_user_activity_us_ = esp_timer_get_time();
     kws_suppress_until_us_ = 0;
     running_ = true;
+    /* The C6 companion can miss beacons in modem sleep. At runtime this showed
+     * up as reason=200 BEACON_TIMEOUT while the AI voice session was active,
+     * followed by an ASR failure when Wi-Fi was still reconnecting. The board
+     * is USB-powered, so trade a little idle power for a stable link. */
+    if (esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK) {
+        ESP_LOGI(TAG, "Wi-Fi power save disabled for stable ASR");
+    }
     {
         std::lock_guard<std::mutex> lock(preroll_mutex_);
         preroll_write_pos_ = 0;
@@ -1292,11 +1313,29 @@ void Deepseek::process_utterance()
     std::string text;
     std::string error;
     asr_start_us_ = esp_timer_get_time();
-    if (!client->transcribe(pcm, pcm_size, text, error)) {
+    bool asr_ok = false;
+    for (int attempt = 0; attempt < NETWORK_RETRY_COUNT; attempt++) {
+        if (client->transcribe(pcm, pcm_size, text, error)) {
+            asr_ok = true;
+            break;
+        }
+        if (!is_connect_failure(error) || (attempt + 1 >= NETWORK_RETRY_COUNT)) {
+            break;
+        }
+        ESP_LOGW(
+            TAG, "ASR network unavailable (%s); retry %d/%d in %u ms", error.c_str(),
+            attempt + 1, NETWORK_RETRY_COUNT, NETWORK_RETRY_DELAY_MS
+        );
+        (void)set_agent_speaking_text("网络重连中，请稍候");
+        vTaskDelay(pdMS_TO_TICKS(NETWORK_RETRY_DELAY_MS));
+        if (interrupt_.load()) {
+            ESP_LOGI(TAG, "Turn interrupted while waiting for network");
+            end_conversation("");
+            return;
+        }
+    }
+    if (!asr_ok) {
         ESP_LOGE(TAG, "ASR failed: %s", error.c_str());
-        /* Do not retry the same microphone window and do not call the PC TTS:
-         * a network failure would only add another timeout. Show the reason in
-         * the UI and return to local wake-word standby. */
         (void)set_agent_speaking_text("语音识别失败，请检查网络");
         end_conversation("");
         return;
@@ -1361,6 +1400,10 @@ void Deepseek::process_utterance()
 
     (void)set_user_speaking_text(text);
     last_user_activity_us_ = esp_timer_get_time();
+    /* A non-empty transcript is a real command from now on. If the chat
+     * request loses Wi-Fi, keep the session in a command-origin follow-up so
+     * the user can repeat instead of having to say "Hi Miku" again. */
+    follow_up_from_command_ = true;
 
     /* Explicit exit intent must stop the session immediately instead of
      * opening another follow-up window. */
@@ -1385,9 +1428,41 @@ void Deepseek::process_utterance()
 
     chat_start_us_ = esp_timer_get_time();
     std::string reply;
-    if (!client->chat(text, reply, error)) {
+    bool chat_ok = false;
+    for (int attempt = 0; attempt < NETWORK_RETRY_COUNT; attempt++) {
+        if (client->chat(text, reply, error)) {
+            chat_ok = true;
+            break;
+        }
+        if (!is_connect_failure(error) || (attempt + 1 >= NETWORK_RETRY_COUNT)) {
+            break;
+        }
+        ESP_LOGW(
+            TAG, "Chat network unavailable (%s); retry %d/%d in %u ms", error.c_str(),
+            attempt + 1, NETWORK_RETRY_COUNT, NETWORK_RETRY_DELAY_MS
+        );
+        (void)set_agent_speaking_text("网络重连中，请稍候");
+        vTaskDelay(pdMS_TO_TICKS(NETWORK_RETRY_DELAY_MS));
+        if (interrupt_.load()) {
+            ESP_LOGI(TAG, "Turn interrupted while waiting for network");
+            end_conversation("");
+            return;
+        }
+    }
+    if (!chat_ok) {
         ESP_LOGE(TAG, "Chat failed: %s", error.c_str());
-        (void)set_agent_speaking_text("网络请求失败，请检查网络");
+        (void)set_agent_speaking_text("网络请求失败，请再说一次");
+        if (conversation_active_.load() &&
+                (esp_timer_get_time() - last_user_activity_us_.load() < SESSION_IDLE_TIMEOUT_US)) {
+            /* Keep the session open; the user's command was valid, only the
+             * network was down. Re-open the microphone without replaying the
+             * pre-roll so they can repeat the question. */
+            follow_up_turn_ = true;
+            follow_up_from_command_ = true;
+            worker_busy_ = false;
+            begin_recording();
+            return;
+        }
         end_conversation("");
         return;
     }
