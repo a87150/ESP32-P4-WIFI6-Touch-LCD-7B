@@ -52,7 +52,10 @@ constexpr uint32_t SILENCE_RMS_THRESHOLD = 80;
  * first utterance before the command arrived, so the ASR only saw the wake
  * word and the command was spoken while the board was busy uploading. */
 constexpr uint32_t SILENCE_MS = 1500;
-constexpr uint32_t MIN_SPEECH_MS = 200;
+/* 300 ms rejects one-frame noise blips and TTS tails without cutting off a
+ * short command ("几点"). The old 200 ms threshold let a single noise blip
+ * become an ASR upload. */
+constexpr uint32_t MIN_SPEECH_MS = 300;
 constexpr uint32_t MAX_RECORD_MS = 12000;
 constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 6000;
 /* The speaker tail / codec pop when the follow-up microphone opens can be
@@ -66,6 +69,10 @@ constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
  * new turns forever. After this much time without a new valid user command,
  * the agent drops back to the local wake word. */
 constexpr uint64_t SESSION_IDLE_TIMEOUT_US = 60ULL * 1000ULL * 1000ULL;
+/* If the encoder stream stops while a turn is open, the worker would wait
+ * forever for a VAD decision that can never arrive. Recover to wake-word
+ * standby instead of leaving the UI stuck in "listening". */
+constexpr uint64_t ENCODER_STALL_TIMEOUT_US = 1500ULL * 1000ULL;
 /* Do not let the spotter fire on the speaker tail or room echo immediately
  * after a reply. */
 constexpr uint64_t KWS_SUPPRESS_AFTER_TURN_US = 1200ULL * 1000ULL;
@@ -85,8 +92,9 @@ constexpr size_t WORKER_STACK = 24 * 1024;
 constexpr UBaseType_t WORKER_PRIORITY = 5;
 /* Let the speaker tail drain before reopening the microphone. The decoder
  * queue is drained explicitly in play_tts_pipelined(); this only covers the
- * last codec/I2S buffer. */
-constexpr uint32_t TTS_TAIL_MS = 300;
+ * last codec/I2S buffer. 600 ms also keeps the follow-up window from
+ * recording the speaker's own tail as a "command". */
+constexpr uint32_t TTS_TAIL_MS = 600;
 
 uint32_t frame_rms(const uint8_t *data, size_t size)
 {
@@ -139,6 +147,11 @@ std::string strip_wake_word(std::string text)
         "hi miku", "hi, miku", "hey miku", "hey, miku",
         "hi mike", "hi, mike", "hi mick", "hi, mick", "hi mic", "hi, mic",
         "hi migu", "hi, migu",
+        /* Whisper sometimes hears the English wake word as a phonetic
+         * near-miss ("Hannik", "Haniku"). Treat those as the wake phrase too,
+         * otherwise a real local KWS wake is rejected after ASR. */
+        "hannik", "hannik,", "hanik", "hanik,", "haniku", "haniku,",
+        "hi niku", "hi, niku", "hai miku", "hai, miku", "high miku", "high, miku",
         /* Whisper frequently transliterates "Miku" as one of these in
          * Chinese speech. Keeping them here makes the wake word strip work
          * even when the PC ASR normalization is not available. */
@@ -186,6 +199,8 @@ bool has_wake_word(const std::string &text)
     const auto lower = to_lower_ascii(text);
     static constexpr const char *kMarkers[] = {
         "miku", "mike", "mick", "migu", "hi mic", "hi, mic",
+        /* Phonetic near-misses produced by Whisper on the real mic. */
+        "hannik", "hanik", "haniku", "hi niku", "hai miku", "high miku",
         /* Whisper often transliterates "Miku" into Chinese. */
         "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
         "嗨米库", "嗨米酷", "嗨米咕",
@@ -444,6 +459,7 @@ bool Deepseek::on_startup()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    follow_up_from_command_ = false;
     local_kws_turn_ = false;
     last_user_activity_us_ = esp_timer_get_time();
     kws_suppress_until_us_ = 0;
@@ -480,6 +496,7 @@ void Deepseek::on_shutdown()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    follow_up_from_command_ = false;
     local_kws_turn_ = false;
 
     if (miku_kws_ != nullptr) {
@@ -504,6 +521,7 @@ bool Deepseek::on_sleep()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    follow_up_from_command_ = false;
     local_kws_turn_ = false;
     if (miku_kws_ != nullptr) {
         miku_kws_->stop();
@@ -533,6 +551,7 @@ bool Deepseek::on_wakeup()
         conversation_active_ = true;
         wake_prompted_ = false;
         follow_up_turn_ = false;
+        follow_up_from_command_ = false;
         /* UI wake-up: the user may press the button instead of saying the
          * wake word, so the first ASR turn must not require it. */
         local_kws_turn_ = false;
@@ -554,6 +573,7 @@ bool Deepseek::on_interrupt_speaking()
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    follow_up_from_command_ = false;
     local_kws_turn_ = false;
     kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
     if (miku_kws_ != nullptr) {
@@ -607,6 +627,8 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         return true;
     }
 
+    last_encoder_us_.store(esp_timer_get_time());
+
     /* Keep the last two seconds of standby audio. The spotter only fires after
      * the wake word, so without this ring the recording would start too late
      * and the VAD would see only silence (the "listening then immediately
@@ -642,7 +664,13 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
         miku_kws_->feed(data, data_size);
         if (miku_kws_->take_detection() && awaiting_wake_.exchange(false)) {
-            if (interrupt_.load() || (detection_generation != event_generation_.load())) {
+            /* The generation check rejects a detection that raced with a stop
+             * or a new turn. Do not also test interrupt_ here: a stop leaves
+             * that flag set until the next recording, so checking it made the
+             * local wake word permanently deaf after the on-screen stop
+             * button was pressed once. */
+            if (detection_generation != event_generation_.load()) {
+                ESP_LOGI(TAG, "Dropped stale local wake detection");
                 awaiting_wake_ = true;
                 miku_kws_->reset();
                 return true;
@@ -818,6 +846,33 @@ void Deepseek::worker_loop()
     for (;;) {
         Event event{};
         if (xQueueReceive(event_queue_, &event, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            /* Safety net for a stalled encoder: if no audio frame arrived for
+             * 1.5 s while a turn is open, cancel the turn and return to the
+             * local wake word. This covers the "listening forever" symptom
+             * without touching the audio task from the worker. */
+            const uint64_t last_encoder_us = last_encoder_us_.load();
+            if (running_.load() && recording_.load() && (last_encoder_us != 0) &&
+                    (esp_timer_get_time() - last_encoder_us >= ENCODER_STALL_TIMEOUT_US)) {
+                ESP_LOGW(TAG, "Encoder stalled while recording; returning to wake word");
+                recording_ = false;
+                conversation_active_ = false;
+                awaiting_wake_ = true;
+                wake_prompted_ = false;
+                follow_up_turn_ = false;
+                follow_up_from_command_ = false;
+                local_kws_turn_ = false;
+                kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
+                if (miku_kws_ != nullptr) {
+                    miku_kws_->reset();
+                }
+                /* Clear terminal flags that make Base skip encoder data even
+                 * though the agent is running. */
+                clear_general_action(GeneralAction::Stop);
+                clear_general_event(GeneralEvent::Stopped);
+                clear_general_event(GeneralEvent::Slept);
+                (void)set_listening(false);
+                continue;
+            }
             /* Backstop for a noisy room: the 6 s follow-up timeout normally
              * closes the session, but repeated noise-triggered ASR turns can
              * keep it open. After one minute without a real user command,
@@ -845,6 +900,7 @@ void Deepseek::worker_loop()
                 conversation_active_ = true;
                 wake_prompted_ = false;
                 follow_up_turn_ = false;
+                follow_up_from_command_ = false;
                 last_user_activity_us_ = esp_timer_get_time();
                 begin_recording();
             }
@@ -858,14 +914,25 @@ void Deepseek::worker_loop()
             process_utterance();
             break;
         case EventType::CancelRecording:
-            /* No usable speech in this window. End the turn quietly and go
-             * back to the local Hi Miku spotter. Do not play a delayed "我在"
-             * prompt: it made the assistant sound like it was randomly
-             * talking to itself after a pause. */
+            /* No usable speech in this window. A wake that never produced a
+             * command returns to the local spotter. A follow-up window after a
+             * real reply is different: a pause must not end the conversation,
+             * so reopen the microphone silently (the UI stays on "待唤醒"
+             * until the VAD actually hears speech). The 60 s session idle
+             * timeout still closes a genuinely abandoned session. */
             (void)set_listening(false);
+            if (follow_up_turn_.load() && follow_up_from_command_.load() &&
+                    conversation_active_.load() &&
+                    (esp_timer_get_time() - last_user_activity_us_.load() < SESSION_IDLE_TIMEOUT_US)) {
+                ESP_LOGI(TAG, "No speech in follow-up; reopening window");
+                worker_busy_ = false;
+                begin_recording();
+                break;
+            }
             conversation_active_ = false;
             awaiting_wake_ = true;
             follow_up_turn_ = false;
+            follow_up_from_command_ = false;
             local_kws_turn_ = false;
             wake_prompted_ = false;
             kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
@@ -893,6 +960,7 @@ void Deepseek::begin_recording()
     interrupt_ = false;
     playback_stop_ = false;
     first_audio_us_ = 0;
+    last_encoder_us_.store(esp_timer_get_time());
     if (miku_kws_ != nullptr) {
         miku_kws_->set_threshold(KWS_WAKE_THRESHOLD);
     }
@@ -952,13 +1020,16 @@ void Deepseek::seed_preroll()
     }
     record_ms_ = static_cast<uint32_t>(total / sizeof(int16_t) * 1000 / 16000);
     preroll_speech_frames_ = static_cast<uint32_t>(speech_frames);
-    /* seed_preroll() runs only after a local KWS detection, so the turn has
-     * speech evidence even when the AFE level is below the VAD gate. Mark it
-     * as speech immediately; otherwise a quiet "Hi Miku" opens a listening
-     * window, sees only the trailing silence, and is cancelled with
-     * "No speech" before the command is ever sent to ASR. */
-    speech_started_ = true;
-    speech_ms_ = MIN_SPEECH_MS;
+    /* Keep the pre-roll as context, but do not mark the turn as speech yet.
+     * The local spotter already verified "Hi Miku"; the VAD must now wait for
+     * the actual command.  The old code set speech_started_ = true here, so the
+     * 1.5 s silence timeout fired while the user was still drawing breath
+     * after the wake word.  The turn was uploaded as "Hi Miku" only, and the
+     * real command was spoken during the ASR round-trip and lost.  Waiting for
+     * new speech also means a false KWS trigger with no command never reaches
+     * the PC: it simply times out and returns to standby. */
+    speech_started_ = false;
+    speech_ms_ = 0;
     pcm_start_ = 0;
     ESP_LOGI(
         TAG, "Pre-roll seeded: %u ms, speech_frames=%u, max rms %u",
@@ -1002,6 +1073,7 @@ void Deepseek::finish_turn()
         awaiting_wake_ = true;
         wake_prompted_ = false;
         follow_up_turn_ = false;
+        follow_up_from_command_ = false;
         local_kws_turn_ = false;
         kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
         worker_busy_ = false;
@@ -1013,6 +1085,7 @@ void Deepseek::finish_turn()
     awaiting_wake_ = false;
     wake_prompted_ = false;
     follow_up_turn_ = true;
+    follow_up_from_command_ = true;
     local_kws_turn_ = false;
     worker_busy_ = false;
     ESP_LOGI(TAG, "Follow-up window open");
@@ -1026,6 +1099,7 @@ void Deepseek::end_conversation(const std::string &tts_text)
     awaiting_wake_ = true;
     wake_prompted_ = false;
     follow_up_turn_ = false;
+    follow_up_from_command_ = false;
     local_kws_turn_ = false;
     kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
     playback_stop_ = true;
@@ -1236,18 +1310,16 @@ void Deepseek::process_utterance()
 
     ESP_LOGI(TAG, "ASR: %s", text.c_str());
 
-    /* A local KWS detection can be a false positive on loud speech (for
-     * example someone continuing to talk after "没事了"). Require the first
-     * wake-triggered transcript to still contain the wake phrase; otherwise
-     * drop the turn silently and return to standby without chatting or
-     * speaking. Follow-up turns are exempt because the session is already
-     * open, and UI-initiated turns are exempt because the button replaces the
-     * spoken wake word. */
+    /* The local spotter is the authoritative wake gate. Whisper sometimes
+     * drops or badly misspells "Hi Miku" even though the spotter clearly
+     * heard it; rejecting the turn here turned a real wake into "can't
+     * wake". Keep the transcript and let it become the first command.
+     * strip_wake_word() below still removes a recognized wake phrase, and a
+     * wake-only clip becomes an empty transcript and opens the follow-up
+     * window as before. */
     if (!text.empty() && local_kws_turn_.load() && !follow_up_turn_.load() &&
             !has_wake_word(text)) {
-        ESP_LOGW(TAG, "ASR has no wake word; ignoring false local wake");
-        end_conversation("");
-        return;
+        ESP_LOGW(TAG, "ASR has no wake word; accepting local KWS wake");
     }
 
     text = strip_wake_word(std::move(text));
@@ -1258,6 +1330,17 @@ void Deepseek::process_utterance()
          * re-opening the microphone forever (which made the UI flicker
          * between "待唤醒" and "聆听中"). */
         if (follow_up_turn_.load()) {
+            /* A command-triggered follow-up stays open through a bad/noisy
+             * transcript; do not end the conversation just because this one
+             * window was filtered. A wake that never produced a command still
+             * falls through and returns to standby. */
+            if (follow_up_from_command_.load() &&
+                    (esp_timer_get_time() - last_user_activity_us_.load() < SESSION_IDLE_TIMEOUT_US)) {
+                ESP_LOGI(TAG, "No valid speech in follow-up; reopening window");
+                worker_busy_ = false;
+                begin_recording();
+                return;
+            }
             ESP_LOGI(TAG, "No valid speech in follow-up; returning to wake word");
             end_conversation("");
             return;
@@ -1270,6 +1353,7 @@ void Deepseek::process_utterance()
         conversation_active_ = true;
         awaiting_wake_ = false;
         follow_up_turn_ = true;
+        follow_up_from_command_ = false;
         worker_busy_ = false;
         begin_recording();
         return;

@@ -84,6 +84,28 @@ except ImportError:  # pragma: no cover - friendly hint for end users
     sys.exit("psutil is required: run `pip install psutil` and retry.")
 
 
+def configure_stdio() -> None:
+    """Keep logging Unicode-safe on Windows.
+
+    Windows consoles default to the legacy ANSI code page (GBK on Chinese
+    systems).  Whisper can legitimately return Japanese, Chinese or even a
+    misdetected Korean sentence, and a single ``print()`` of that text used to
+    raise ``UnicodeEncodeError``.  The exception was caught by the ASR handler
+    and surfaced to the board as an HTTP 500 ("network failure"), even though
+    recognition had succeeded.  UTF-8 with ``errors="replace"`` makes logging
+    lossy at worst and never fails the request.
+    """
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
+configure_stdio()
+
+
 def add_cuda_dll_directories() -> None:
     """Make pip-installed CUDA/cuDNN DLLs visible to CTranslate2 on Windows."""
     if not hasattr(os, "add_dll_directory"):
@@ -869,6 +891,12 @@ class LocalASR:
                     f"ASR normalize: peak={peak:.4f} gain={gain:.1f}",
                     flush=True,
                 )
+            # A nearly silent false wake should not reach Whisper at all: the
+            # old path spent ~10 s decoding noise and then retrying a second
+            # language, while the user waited and the session timed out.
+            if peak < 0.02:
+                print(f"ASR skipped: peak={peak:.4f} below speech floor", flush=True)
+                return ""
             # ``auto`` lets Whisper choose between Chinese and Japanese per
             # utterance. Forcing zh made Japanese speech come back as a Chinese
             # translation/transliteration, which the board then answered in the
@@ -876,25 +904,46 @@ class LocalASR:
             language = self.language.strip().lower()
             if language in ("", "auto", "detect"):
                 language = None
-            if language == "ja":
-                prompt = "Hi Miku。こんにちは、初音ミクです。"
-            elif language == "zh":
-                prompt = "Hi Miku。唤醒词是 Hi Miku。"
-            else:
-                prompt = "Hi Miku。你好，我是初音未来。こんにちは、初音ミクです。"
+            # Keep the decoder hint short. The old multi-sentence prompt leaked
+            # back as complete hallucinated greetings ("おはようございます、
+            # 初音ミクです…" / "大家好，我是初音未来…") whenever the board sent
+            # a noisy or near-silent clip.
+            prompt = "Hi Miku。"
             started = time.perf_counter()
-            segments, info = model.transcribe(
-                audio,
-                language=language,
-                vad_filter=False,
-                # Beam 1 is noticeably faster than 5 and is accurate enough for
-                # short commands. The wake word prompt biases the decoder toward
-                # the English name instead of a Chinese transliteration.
-                beam_size=1,
-                temperature=0.0,
-                condition_on_previous_text=False,
-                initial_prompt=prompt,
-            )
+
+            def decode(language_code, initial_prompt):
+                segments, info = model.transcribe(
+                    audio,
+                    language=language_code,
+                    vad_filter=False,
+                    # Beam 1 is noticeably faster than 5 and is accurate enough
+                    # for short commands. The wake word prompt biases the
+                    # decoder toward the English name instead of a Chinese
+                    # transliteration.
+                    beam_size=1,
+                    temperature=0.0,
+                    condition_on_previous_text=False,
+                    initial_prompt=initial_prompt,
+                )
+                parts = []
+                for segment in segments:
+                    no_speech = float(getattr(segment, "no_speech_prob", 0.0) or 0.0)
+                    logprob = float(getattr(segment, "avg_logprob", 0.0) or 0.0)
+                    # Whisper emits low-confidence filler on noise. Dropping
+                    # those segments here is what keeps a TTS tail or room
+                    # noise from becoming a fake "command" that ends the
+                    # follow-up session.
+                    if no_speech > 0.6 or logprob < -1.0:
+                        print(
+                            f"ASR segment dropped: no_speech={no_speech:.2f} "
+                            f"logprob={logprob:.2f} text={segment.text!r}",
+                            flush=True,
+                        )
+                        continue
+                    parts.append(segment.text)
+                return "".join(parts).strip(), info
+
+            text, info = decode(language, prompt)
             if language is None:
                 detected = getattr(info, "language", None)
                 probability = getattr(info, "language_probability", None)
@@ -904,7 +953,16 @@ class LocalASR:
                         + (f" ({probability:.2f})" if probability is not None else ""),
                         flush=True,
                     )
-            text = "".join(segment.text for segment in segments).strip()
+                # A short Chinese/Japanese clip is sometimes mislabelled as
+                # Korean/Nynorsk (or another language). The board only speaks
+                # Chinese/Japanese/English; those detections are almost always
+                # noise. Do not spend another full decode on them.
+                if detected and detected.lower() not in ("zh", "ja", "en"):
+                    print(
+                        f"ASR language {detected} outside zh/ja/en; treating as no speech",
+                        flush=True,
+                    )
+                    text = ""
             # Whisper is known to invent video-outro phrases when the input is
             # mostly silence, noise, or music. The board already VAD-gates, but
             # a mis-triggered wake can still produce a few seconds of room
@@ -953,6 +1011,16 @@ class LocalASR:
                 text,
             ):
                 print(f"ASR music-credit hallucination filtered: {text!r}", flush=True)
+                text = ""
+            elif text and len(text) > 30 and any(
+                marker in text
+                for marker in ("初音未来", "初音ミク", "おはようございます", "大家好，我是")
+            ):
+                # The old multi-sentence wake prompt leaked back as a long
+                # greeting whenever the clip was noise. A real command that
+                # mentions Miku is short ("初音未来是谁"), so only drop the
+                # long, prompt-like paragraphs.
+                print(f"ASR prompt hallucination filtered: {text!r}", flush=True)
                 text = ""
             elif re.fullmatch(r"\s*(Hi\s+)?Miku[。.!?！？]*\s*", text, re.IGNORECASE):
                 print(f"ASR wake-prompt hallucination filtered: {text!r}", flush=True)

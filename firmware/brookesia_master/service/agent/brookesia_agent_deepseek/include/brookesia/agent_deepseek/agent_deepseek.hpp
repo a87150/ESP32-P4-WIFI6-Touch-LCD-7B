@@ -219,6 +219,11 @@ private:
      * It ends after a period of silence, returning to the local Hi Miku
      * spotter. */
     std::atomic<bool> follow_up_turn_{false};
+    /* True only when the current follow-up window was opened after a real
+     * command/reply. Those windows may be re-armed silently when the user is
+     * quiet, so a pause does not end the conversation. A wake that produced no
+     * command at all must not be re-armed forever. */
+    std::atomic<bool> follow_up_from_command_{false};
     /* True only for the first turn opened by the local Hi Miku spotter. The
      * spotter can false-fire on loud background speech, so the first ASR
      * transcript must still contain a wake-word variant. UI-initiated sessions
@@ -230,6 +235,9 @@ private:
     /* Ignore the local spotter briefly after a reply so the speaker tail is
      * not mistaken for a new "Hi Miku". */
     std::atomic<uint64_t> kws_suppress_until_us_{0};
+    /* Last time the audio encoder delivered a frame. Used by the worker to
+     * detect a stalled stream and leave a stuck listening state. */
+    std::atomic<uint64_t> last_encoder_us_{0};
 
     std::unique_ptr<MikuKws> miku_kws_;
 

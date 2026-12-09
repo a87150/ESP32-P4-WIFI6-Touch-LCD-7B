@@ -47,6 +47,12 @@ constexpr int kPool3Size = miku_kws_model::kConv3Out * kPool3H * kPool3W;
  * Barge-in is disabled, so the old TTS self-trigger is gone and the extra
  * sensitivity is safe because ASR verifies the wake word before replying. */
 constexpr int kDetectHits = 2;
+/* A short, clean "Hi Miku" can land in a single 1 s window: the board then
+ * logs a 0.98-0.99 score but the second overlapping window already contains
+ * mostly silence, so the two-hit rule never fires. Accept one very strong
+ * window as a wake; the first ASR turn still verifies the wake word before a
+ * reply, so a rare false positive only costs one short upload. */
+constexpr float kStrongHitThreshold = 0.88f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -54,11 +60,11 @@ constexpr uint32_t kRefractoryMs = 2000;
  * while the false wake windows observed at runtime were mostly below 60.
  * Reject those windows before the expensive mel/CNN pass and record a miss so
  * a stale high score cannot combine with a silent window. */
-constexpr float kMinWindowRms = 80.0f;
+constexpr float kMinWindowRms = 65.0f;
 /* A single loud click can also score near 1.0 while containing almost no
  * speech. Require at least 80 ms of speech-like energy in the 1 s window
  * before running the model. A real "Hi Miku" has several hundred ms. */
-constexpr float kMinSpeechFrameRms = 80.0f;
+constexpr float kMinSpeechFrameRms = 65.0f;
 constexpr int kMinSpeechFrames = 3;
 /* Two hits in the last four 250 ms windows. A slower or quieter "Hi Miku"
  * may peak in only one window; four windows give it a second chance without
@@ -508,13 +514,16 @@ void MikuKws::task_loop()
                          ((state_->history & 2) ? 1 : 0) +
                          ((state_->history & 4) ? 1 : 0) +
                          ((state_->history & 8) ? 1 : 0);
-        if (hits >= kDetectHits) {
+        const bool strong_hit = score >= kStrongHitThreshold;
+        if ((hits >= kDetectHits) || strong_hit) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {
                 state_->last_detect_tick = now;
                 state_->history = 0;
                 detected_.store(true);
-                ESP_LOGI(TAG, "Hi Miku detected (score %.3f)", score);
+                ESP_LOGI(
+                    TAG, "Hi Miku detected (score %.3f, hits=%d%s)", score, hits, strong_hit ? ", strong" : ""
+                );
             } else {
                 state_->history = 0;
             }
