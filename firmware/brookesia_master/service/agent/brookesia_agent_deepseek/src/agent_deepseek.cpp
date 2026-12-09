@@ -82,6 +82,12 @@ constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 /* Two seconds of standby audio kept in PSRAM. The KWS fires after the wake
  * word, so this covers the wake word plus the beginning of the command. */
 constexpr size_t PREROLL_RING_BYTES = 2 * 16000 * 2;
+constexpr uint32_t PREROLL_MS = 2000;
+/* After a local wake, give the speaker a moment to start the command before
+ * the normal 1.5 s silence timeout can close the turn. Without this grace the
+ * pre-roll's wake word alone ended the turn while the user was drawing
+ * breath. */
+constexpr uint32_t WAKE_COMMAND_GRACE_MS = 1200;
 /* The custom model measured 0.977 TPR / 0.019 FPR at 0.8. The live stream
  * often produces 0.75-0.84 for a real "Hi Miku" when the speaker is a little
  * farther away, so keep the local threshold permissive. The local spotter is
@@ -745,7 +751,15 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         speech_ms_ += frame_ms;
         silence_ms_ = 0;
     } else if (speech_started_ && (rms < SILENCE_RMS_THRESHOLD)) {
-        silence_ms_ += frame_ms;
+        /* The pre-roll already contains the wake word, so the silence timer
+         * would otherwise start immediately after the wake detection. Hold it
+         * off for a short grace period so a natural pause before the command
+         * does not upload "Hi Miku" alone. */
+        const bool wake_grace = local_kws_turn_.load() && !follow_up_turn_.load() &&
+                                (record_ms_ < (PREROLL_MS + WAKE_COMMAND_GRACE_MS));
+        if (!wake_grace) {
+            silence_ms_ += frame_ms;
+        }
     }
 
     const size_t available_pcm = pcm_length_ - pcm_start_;
@@ -1041,16 +1055,21 @@ void Deepseek::seed_preroll()
     }
     record_ms_ = static_cast<uint32_t>(total / sizeof(int16_t) * 1000 / 16000);
     preroll_speech_frames_ = static_cast<uint32_t>(speech_frames);
-    /* Keep the pre-roll as context, but do not mark the turn as speech yet.
-     * The local spotter already verified "Hi Miku"; the VAD must now wait for
-     * the actual command.  The old code set speech_started_ = true here, so the
-     * 1.5 s silence timeout fired while the user was still drawing breath
-     * after the wake word.  The turn was uploaded as "Hi Miku" only, and the
-     * real command was spoken during the ASR round-trip and lost.  Waiting for
-     * new speech also means a false KWS trigger with no command never reaches
-     * the PC: it simply times out and returns to standby. */
-    speech_started_ = false;
-    speech_ms_ = 0;
+    /* The pre-roll usually contains the wake word and often the first part of
+     * the command. Count that speech as the start of the turn, but pair it
+     * with WAKE_COMMAND_GRACE_MS so a natural pause after "Hi Miku" does not
+     * close the turn. A wake with no command is uploaded once; ASR returns
+     * "Hi Miku" only, and the agent answers with a short "我在" and opens one
+     * follow-up window instead of silently timing out. */
+    constexpr uint32_t MIN_PREROLL_SPEECH_FRAMES = 15; // 300 ms of 20 ms frames
+    if (speech_frames >= MIN_PREROLL_SPEECH_FRAMES) {
+        speech_started_ = true;
+        speech_ms_ = static_cast<uint32_t>(speech_frames) * 20;
+        silence_ms_ = 0;
+    } else {
+        speech_started_ = false;
+        speech_ms_ = 0;
+    }
     pcm_start_ = 0;
     ESP_LOGI(
         TAG, "Pre-roll seeded: %u ms, speech_frames=%u, max rms %u",
@@ -1385,10 +1404,16 @@ void Deepseek::process_utterance()
             return;
         }
         /* On the wake-triggered turn the user may have said only "Hi Miku".
-         * Keep the microphone open once for the actual command without
-         * playing a spoken prompt or asking for a second wake word. If this
-         * next window is empty, the follow-up branch above ends the turn. */
-        ESP_LOGI(TAG, "Only the wake word was recognized; listening for the command");
+         * Answer with a short acknowledgement so the wake is audible, then
+         * keep the microphone open once for the actual command. If this next
+         * window is empty, the follow-up branch above ends the turn. */
+        ESP_LOGI(TAG, "Only the wake word was recognized; acknowledging and listening");
+        (void)set_agent_speaking_text("我在");
+        play_tts("我在");
+        if (interrupt_.load()) {
+            end_conversation("");
+            return;
+        }
         conversation_active_ = true;
         awaiting_wake_ = false;
         follow_up_turn_ = true;
