@@ -139,6 +139,7 @@ DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_TTS_VOICE = "Microsoft Huihui Desktop"
 DEFAULT_JA_TTS_VOICE = "Microsoft Haruka Desktop"
+DEFAULT_EN_TTS_VOICE = "Microsoft Zira Desktop"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_TTS_CHARS = 500
 
@@ -175,6 +176,9 @@ DEFAULT_MIKU_SOVITS = os.environ.get(
 )
 MIKU_VOICE_NAME = "Miku (GSV-TTS-Lite fine-tune)"
 MIKU_MAX_CHARS = 200
+# A Chinese-frontend reading of an English sentence can balloon into 30+ s of
+# audio. Treat that as a failed synthesis and use the shorter SAPI fallback.
+MIKU_MAX_AUDIO_SECONDS = 24.0
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
 # ordered from "most representative" to "nice fallback".
@@ -926,6 +930,7 @@ class LocalASR:
                     initial_prompt=initial_prompt,
                 )
                 parts = []
+                logprobs = []
                 for segment in segments:
                     no_speech = float(getattr(segment, "no_speech_prob", 0.0) or 0.0)
                     logprob = float(getattr(segment, "avg_logprob", 0.0) or 0.0)
@@ -941,9 +946,12 @@ class LocalASR:
                         )
                         continue
                     parts.append(segment.text)
-                return "".join(parts).strip(), info
+                    logprobs.append(logprob)
+                text = "".join(parts).strip()
+                avg_logprob = sum(logprobs) / len(logprobs) if logprobs else -2.0
+                return text, info, avg_logprob
 
-            text, info = decode(language, prompt)
+            text, info, score = decode(language, prompt)
             if language is None:
                 detected = getattr(info, "language", None)
                 probability = getattr(info, "language_probability", None)
@@ -953,6 +961,30 @@ class LocalASR:
                         + (f" ({probability:.2f})" if probability is not None else ""),
                         flush=True,
                     )
+                # Short Japanese utterances are often auto-detected as English
+                # with low confidence, and Whisper then translates them instead
+                # of transcribing them ("I'm going to call you" instead of
+                # "電話するね"). Retry as Japanese and prefer a decode that
+                # contains hiragana, which a forced Japanese transliteration of
+                # English usually lacks (it comes out as katakana).
+                if (
+                    detected
+                    and detected.lower() == "en"
+                    and (probability is None or probability < 0.55)
+                ):
+                    ja_text, _, ja_score = decode("ja", prompt)
+                    hiragana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u309f")
+                    kana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u30ff")
+                    print(
+                        f"ASR low-confidence English retry: ja={ja_text!r} "
+                        f"hiragana={hiragana} kana={kana} "
+                        f"score={ja_score:.2f} (en={score:.2f})",
+                        flush=True,
+                    )
+                    if hiragana >= 1 or (kana >= 2 and ja_score >= score + 0.1):
+                        text = ja_text
+                        detected = "ja"
+                        score = ja_score
                 # A short Chinese/Japanese clip is sometimes mislabelled as
                 # Korean/Nynorsk (or another language). The board only speaks
                 # Chinese/Japanese/English; those detections are almost always
@@ -1067,16 +1099,30 @@ def _zh_number(value: int) -> str:
 
 
 def detect_tts_language(text: str) -> str:
-    """Return the GSV-TTS-Lite language tag for a reply.
+    """Return the language tag for a reply.
 
-    Japanese text always contains kana; a reply that is entirely Chinese
-    characters is treated as Chinese. GSV-TTS-Lite accepts ``ja``/``zh`` and
-    uses the matching frontend, so passing ``zh`` for Japanese was the reason
-    kana replies produced no audio and fell through to the Chinese SAPI voice.
+    Japanese text contains kana; Chinese text contains Han characters; a reply
+    with only Latin letters is English. GSV-TTS-Lite only has Chinese/Japanese
+    frontends, so English must go to the SAPI fallback. Passing English through
+    the Chinese frontend produced 30+ s of garbled audio and made the board
+    look frozen.
     """
+    has_kana = False
+    has_han = False
+    has_latin = False
     for ch in text:
         if "\u3040" <= ch <= "\u30ff":
-            return "ja"
+            has_kana = True
+        elif "\u4e00" <= ch <= "\u9fff":
+            has_han = True
+        elif ch.isascii() and ch.isalpha():
+            has_latin = True
+    if has_kana:
+        return "ja"
+    if has_han:
+        return "zh"
+    if has_latin:
+        return "en"
     return "zh"
 
 
@@ -1334,10 +1380,19 @@ class MikuTTS:
             raise ValueError(
                 f"Miku output is implausibly short ({duration:.2f}s for {spoken_chars} chars)"
             )
+        if check_duration and duration > MIKU_MAX_AUDIO_SECONDS:
+            raise ValueError(
+                f"Miku output is implausibly long ({duration:.2f}s for {spoken_chars} chars)"
+            )
         return audio, sample_rate
 
     def synthesize(self, text: str) -> bytes:
         language = detect_tts_language(text)
+        if language == "en":
+            # GSV-TTS-Lite has no English frontend. Let the caller use the
+            # English SAPI voice instead of reading letters through the Chinese
+            # frontend.
+            raise ValueError("English text is not supported by the Miku frontend")
         text = normalize_miku_text(text, language=language)
         if not text:
             raise ValueError("empty TTS text")
@@ -1414,6 +1469,11 @@ def synthesize_tts(
     text: str, voice: str, miku: MikuTTS | None, use_miku: bool
 ) -> tuple[bytes, str]:
     """Use Miku when its model is warm; otherwise use SAPI as a safe fallback."""
+    tts_language = detect_tts_language(text)
+    if tts_language == "en":
+        # The Miku fine-tune has no English frontend. Chinese-frontend English
+        # can produce 30+ s of garbled audio, which the board then waits on.
+        use_miku = False
     if (
         use_miku
         and miku is not None
@@ -1430,9 +1490,12 @@ def synthesize_tts(
             if miku is not None:
                 miku.last_voice = f"SAPI fallback ({exc})"
     # If the Miku model rejects a Japanese reply, the Chinese SAPI voice
-    # cannot pronounce it. Use the installed Japanese voice instead.
-    if detect_tts_language(text) == "ja":
+    # cannot pronounce it. Use the installed Japanese voice instead. English
+    # gets the installed English voice rather than the Chinese one.
+    if tts_language == "ja":
         fallback_voice = DEFAULT_JA_TTS_VOICE
+    elif tts_language == "en":
+        fallback_voice = DEFAULT_EN_TTS_VOICE
     else:
         fallback_voice = voice or DEFAULT_TTS_VOICE
     if miku is not None:
