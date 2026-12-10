@@ -176,8 +176,8 @@ DEFAULT_MIKU_SOVITS = os.environ.get(
 )
 MIKU_VOICE_NAME = "Miku (GSV-TTS-Lite fine-tune)"
 MIKU_MAX_CHARS = 200
-# A Chinese-frontend reading of an English sentence can balloon into 30+ s of
-# audio. Treat that as a failed synthesis and use the shorter SAPI fallback.
+# A bad frontend reading can balloon into 30+ s of audio. Treat that as a
+# failed synthesis and use the shorter SAPI fallback.
 MIKU_MAX_AUDIO_SECONDS = 24.0
 
 # Sensor names LibreHardwareMonitor uses for the CPU package/die temperature,
@@ -1163,9 +1163,10 @@ def normalize_miku_text(text: str, language: str = "zh") -> str:
 
     # The board splits replies on commas, so a sentence fragment can arrive
     # ending in ``，``. The frontend needs a terminal punctuation mark.
-    text = re.sub(r"[，,、；;：:]+$", "。", text)
-    if text and text[-1] not in "。！？!?…":
-        text += "。"
+    terminal = "." if language == "en" else "。"
+    text = re.sub(r"[，,、；;：:]+$", terminal, text)
+    if text and text[-1] not in "。！？!?….":
+        text += terminal
 
     return text or ("はい" if language == "ja" else "好的")
 
@@ -1388,11 +1389,6 @@ class MikuTTS:
 
     def synthesize(self, text: str) -> bytes:
         language = detect_tts_language(text)
-        if language == "en":
-            # GSV-TTS-Lite has no English frontend. Let the caller use the
-            # English SAPI voice instead of reading letters through the Chinese
-            # frontend.
-            raise ValueError("English text is not supported by the Miku frontend")
         text = normalize_miku_text(text, language=language)
         if not text:
             raise ValueError("empty TTS text")
@@ -1470,10 +1466,6 @@ def synthesize_tts(
 ) -> tuple[bytes, str]:
     """Use Miku when its model is warm; otherwise use SAPI as a safe fallback."""
     tts_language = detect_tts_language(text)
-    if tts_language == "en":
-        # The Miku fine-tune has no English frontend. Chinese-frontend English
-        # can produce 30+ s of garbled audio, which the board then waits on.
-        use_miku = False
     if (
         use_miku
         and miku is not None
