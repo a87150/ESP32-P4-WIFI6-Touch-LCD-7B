@@ -350,18 +350,23 @@ bool is_exit_command(const std::string &text)
     static const char *kPhrases[] = {
         "退出", "结束", "再见", "拜拜", "不用了", "别听了",
         "停止监听", "关闭助手", "关闭对话", "退出对话",
+        /* Whisper often returns Traditional Chinese even when the speaker
+         * uses Simplified. Match both scripts so "沒事了" actually exits. */
+        "結束", "再見", "別聽了", "停止監聽", "關閉助手", "關閉對話", "退出對話",
         /* Natural ways to end a hands-free conversation. Keep these explicit
          * full phrases; bare "好了" / "可以了" are too easy to confuse with
          * device commands such as "好了，播放音乐". */
         "没事了", "没有事了", "没什么事了", "没有了", "没什么了",
+        "沒事了", "沒有事了", "沒什麼事了", "沒有了", "沒什麼了",
         "不聊了", "不用聊了", "先这样", "就这样吧", "结束吧",
-        "可以结束了",
+        "先這樣", "就這樣吧", "結束吧", "可以结束了", "可以結束了",
         /* Japanese ways to end the session. Avoid bare "大丈夫" / "いい",
          * which are also normal answers to a question. */
         "さようなら", "さよなら", "バイバイ", "またね",
         "もういいです", "もういいよ", "もう大丈夫", "もう終わり",
         "終了して", "会話を終了", "聞かなくていい",
         "exit", "quit", "goodbye", "bye", "stop listening", "that's all",
+        "i'm done", "i am done", "we're done", "nothing else", "never mind",
     };
     for (const auto *phrase : kPhrases) {
         if (lower.find(phrase) != std::string::npos) {
@@ -739,9 +744,11 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         if (!speech_started_) {
             const size_t frame_start = (pcm_length_ >= copy_size) ? (pcm_length_ - copy_size) : 0;
             pcm_start_ = (frame_start > PRE_ROLL_BYTES) ? (frame_start - PRE_ROLL_BYTES) : 0;
-            /* A new utterance resets the one-minute inactivity cap even
-             * before its ASR result arrives. */
-            last_user_activity_us_ = esp_timer_get_time();
+            /* Do not refresh last_user_activity_us_ on every VAD onset: short
+             * room/TTS blips were resetting the 60 s session idle timer, so a
+             * command-origin follow-up reopened the microphone forever. The
+             * timestamp is refreshed after a non-empty transcript and when a
+             * wake starts; genuinely abandoned sessions then time out. */
             if (!is_listening()) {
                 (void)set_listening(true);
             }
