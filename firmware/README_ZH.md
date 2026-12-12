@@ -2,20 +2,17 @@
 
 [English](README.md)
 
-本目录包含 ESP32-P4-WIFI6-Touch-LCD-7B 的出厂固件工件和源码。
-
-有关由 ESP-IDF 示例 CI 构建的包及受保护的 Windows 烧录器，请参阅
-[固件与 CI 包](../docs/firmware_ZH.md)。它们不会替代此出厂专用镜像或单独维护的
-`brookesia/` 源码工程。
+本目录包含 ESP32-P4-WIFI6-Touch-LCD-7B 的出厂还原镜像与产品固件源码。
 
 ## 目录内容
 
 | 路径 | 用途 |
 | --- | --- |
-| `ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | 已有的预编译出厂专用二进制 |
-| `brookesia/` | 可构建的 ESP-Brookesia 固件源码 |
+| `ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | 出厂还原镜像（整片烧录 @ `0x0`） |
+| `backups/` | 原始分区表备份 |
+| `brookesia_master/examples/system_monitor/` | 产品固件（ESP-Brookesia System Monitor + AI Voice） |
 
-## 出厂二进制完整性
+## 还原镜像完整性
 
 出厂专用二进制是不可变的交付制品，其 SHA-256 为：
 
@@ -23,37 +20,36 @@
 3a60bb19b90f04914ac1173d9a63df19eeb3626662c72d7d631028aded00c6df
 ```
 
-轻量仓库检查只验证该文件身份，不会重建、重新打包，也不据此宣称完成硬件验证。
+该镜像仅用于 `0x0` 整片恢复；产品构建不会重建或重新打包它。
 
-## Brookesia 源码
+## 产品固件
 
-`brookesia/` 基于本仓库的 `11_esp_brookesia_phone` 示例，并采用
-ESP32-P4 platform 的固件源码结构。该工程针对以下能力进行了适配：
+`brookesia_master/examples/system_monitor/` 是当前维护的产品工程，基于
+ESP-Brookesia 0.8.3，适配：
 
-- ESP Component Registry 中的 `waveshare/esp32_p4_wifi6_touch_lcd_7b` 3.0.0
+- `waveshare/esp32_p4_wifi6_touch_lcd_7b` BSP 3.0.0
 - 1024 x 600 显示分辨率
 - GT911 触摸
 - ESP32-C6 Hosted Wi-Fi
 - 板载音频、SD 卡、摄像头以及 LVGL/Brookesia 应用流程
-
-其中的 `esp_wifi_remote 0.14.*` 依赖是交付源码保留的 legacy 依赖约定，并非可按常规视为
-“最新”的版本；它不同于示例树中的 `esp_wifi_remote 1.2.5` 依赖线。只有在获得相匹配的
-C6 slave 固件、源码和构建说明，并完成产品运行时验证后，才应复审或升级；仅 CI 编译不能证明
-Hosted 运行时或硬件兼容性。
+- Miku AI Voice 应用与电脑端中继（`tools/pc_monitor_agent.py`）
 
 构建：
 
 ```bash
-cd firmware/brookesia
-idf.py set-target esp32p4
+cd firmware/brookesia_master/examples/system_monitor
 idf.py build
 ```
 
-该交付源码工程与默认 46 项示例矩阵分开。目前没有 GitHub Actions 工作流构建或打包该工程；
-两个 profile 仅可用于经过单独验证的手动构建。`rev1_3` 和 `rev3_x` profile 不兼容，不能
-混用。修改不得顺带替换或重新打包预编译出厂镜像；CI 编译也不能证明硬件/HIL 运行行为。
+只烧录应用和存储分区：
 
-## 媒体资源
+```powershell
+.\flash_app.ps1 -Port COM3
+```
 
-`brookesia/spiffs/` 包含音乐和游戏演示使用的示例音频资源。发布衍生产品固件前，
-请将这些文件替换为具备适当许可证的客户内容。
+`flash_app.ps1` 只写 `0x110000` 的应用和 `0x1000000` 的 littlefs 存储镜像。
+不要使用 `idf.py flash`；bootloader、分区表、NVS 和出厂资源保持不变。
+
+生产配置必须保持 `CONFIG_SPIRAM_XIP_FROM_PSRAM` 关闭。C6 OTA 继续由
+`CONFIG_C6_OTA_ON_BOOT` 控制；在通过 UART 验证 C6 slave 固件更新前，生产构建
+保持关闭。

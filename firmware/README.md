@@ -2,21 +2,18 @@
 
 [简体中文](README_ZH.md)
 
-This directory contains factory firmware artifacts and source for
-ESP32-P4-WIFI6-Touch-LCD-7B.
-
-For source-built ESP-IDF example CI packages and the guarded Windows flasher,
-see [Firmware and CI packages](../docs/firmware.md). They do not replace this
-factory-only image or the separately maintained `brookesia/` source project.
+This directory contains the factory recovery image and the product firmware
+source for ESP32-P4-WIFI6-Touch-LCD-7B.
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
-| `ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | Existing prebuilt factory-only binary |
-| `brookesia/` | Buildable ESP-Brookesia firmware source |
+| `ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | Factory recovery image (full flash @ `0x0`) |
+| `backups/` | Original partition-table backups |
+| `brookesia_master/examples/system_monitor/` | Product firmware (ESP-Brookesia System Monitor + AI Voice) |
 
-## Factory Binary Integrity
+## Recovery Image Integrity
 
 The factory-only binary is an immutable delivery artifact with SHA-256:
 
@@ -24,44 +21,39 @@ The factory-only binary is an immutable delivery artifact with SHA-256:
 3a60bb19b90f04914ac1173d9a63df19eeb3626662c72d7d631028aded00c6df
 ```
 
-The lightweight repository check verifies this identity. It does not rebuild,
-repackage, or claim hardware validation for the binary.
+Use the recovery image only for a full-factory restore at `0x0`. It is not
+rebuilt or repackaged by the product build.
 
-## Brookesia Source
+## Product Firmware
 
-`brookesia/` is based on the local `11_esp_brookesia_phone` example and follows
-the ESP32-P4-platform firmware-source layout. It is adapted for:
+`brookesia_master/examples/system_monitor/` is the maintained product tree. It
+is based on ESP-Brookesia 0.8.3 and is adapted for:
 
-- `waveshare/esp32_p4_wifi6_touch_lcd_7b` 3.0.0 from the ESP Component Registry
+- `waveshare/esp32_p4_wifi6_touch_lcd_7b` BSP 3.0.0
 - 1024 x 600 display resolution
 - GT911 touch
 - ESP32-C6 hosted Wi-Fi
-- Board audio, SD card, camera, and LVGL/Brookesia app flow
-
-Its `esp_wifi_remote 0.14.*` dependency is a legacy dependency contract retained
-by the delivery source, not an ordinary "latest" version. This is distinct from
-the example tree's `esp_wifi_remote 1.2.5` line. Review or upgrade it only when
-matching C6 slave firmware, source, and build instructions are available and
-product runtime validation has completed; CI compilation alone does not prove
-hosted-runtime or hardware compatibility.
+- Board audio, SD card, camera, and the LVGL/Brookesia app flow
+- The Miku AI Voice app and the PC relay (`tools/pc_monitor_agent.py`)
 
 Build:
 
 ```bash
-cd firmware/brookesia
-idf.py set-target esp32p4
+cd firmware/brookesia_master/examples/system_monitor
 idf.py build
 ```
 
-This maintained delivery-source project is separate from the 46-job default
-example matrix. No current GitHub Actions workflow builds or packages it; use
-its profile defaults only for a separately validated manual build. The
-`rev1_3` and `rev3_x` profiles are incompatible and must not be shared. Changes
-must not replace or repackage the prebuilt factory image as a side effect; CI
-compilation does not prove hardware/HIL behavior.
+Flash only the application and storage partitions:
 
-## Media Assets
+```powershell
+.\flash_app.ps1 -Port COM3
+```
 
-`brookesia/spiffs/` contains sample audio assets used by the music and game
-demo apps. Replace those files with properly licensed customer content before
-publishing a derived product firmware.
+`flash_app.ps1` writes the application at `0x110000` and the littlefs storage
+image at `0x1000000`. Do **not** use `idf.py flash`; the bootloader, partition
+table, NVS, and factory assets are intentionally left untouched.
+
+`CONFIG_SPIRAM_XIP_FROM_PSRAM` must remain disabled in the production
+configuration. Keep the C6 OTA path gated by `CONFIG_C6_OTA_ON_BOOT`; production
+builds leave it disabled until the C6 slave firmware update is validated over
+UART.
