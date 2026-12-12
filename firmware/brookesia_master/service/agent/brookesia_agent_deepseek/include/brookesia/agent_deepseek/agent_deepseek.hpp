@@ -83,9 +83,9 @@ public:
             .afe_wake_start_timeout_ms = 6000,
             /* Disable the AFE's own end-of-wake timer. Otherwise it can fire
              * in the middle of a follow-up turn (it is not reset by each
-             * recording). The agent closes the session itself after 6 s of
-             * VAD silence, and the local Hi Miku spotter detects the next
-             * wake word. */
+             * recording). The agent closes the session itself after the
+             * configured no-speech window, and the local Hi Miku spotter
+             * detects the next wake word. */
             .afe_wake_end_timeout_ms = 0,
         },
         .decoder = {
@@ -229,6 +229,14 @@ private:
      * transcript must still contain a wake-word variant. UI-initiated sessions
      * clear this flag and do not require the spoken wake word. */
     std::atomic<bool> local_kws_turn_{false};
+    /* Classifier score of the local detection that opened the current first
+     * turn. The worker uses it to reject a short media clip that the spotter
+     * misread as "Hi Miku" when ASR did not hear the wake phrase. */
+    std::atomic<float> last_wake_score_{0.0f};
+    /* No-speech window after a wake or after a reply, configured by the app
+     * and applied through DeepseekInfo. Kept atomic because set_info() can run
+     * while the audio callback is reading it. */
+    std::atomic<uint32_t> follow_up_timeout_ms_{6000};
     /* Last time a real user command was accepted (or the wake word opened the
      * session). Used for the one-minute hands-free session cap. */
     std::atomic<uint64_t> last_user_activity_us_{0};

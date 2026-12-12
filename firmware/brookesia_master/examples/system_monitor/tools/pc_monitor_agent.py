@@ -1055,8 +1055,11 @@ class LocalASR:
                 print(f"ASR prompt hallucination filtered: {text!r}", flush=True)
                 text = ""
             elif re.fullmatch(r"\s*(Hi\s+)?Miku[。.!?！？]*\s*", text, re.IGNORECASE):
-                print(f"ASR wake-prompt hallucination filtered: {text!r}", flush=True)
-                text = ""
+                # Keep a non-empty wake-only transcript. The board uses it to
+                # distinguish a real "Hi Miku" wake (answer "我在") from an
+                # empty silence/noise clip after a false KWS hit (stay asleep).
+                print(f"ASR wake-only normalized: {text!r}", flush=True)
+                text = "Hi Miku"
             # Whisper often writes the English wake word as "咪咕" in Chinese
             # speech. Normalize the common variants so the board can strip it.
             for variant in ("咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷"):

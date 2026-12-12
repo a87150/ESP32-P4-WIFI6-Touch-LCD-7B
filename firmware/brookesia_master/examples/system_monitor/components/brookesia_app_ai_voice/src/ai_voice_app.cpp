@@ -3,6 +3,7 @@
  */
 #include "brookesia/app_ai_voice/ai_voice_app.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <string>
 #include <system_error>
@@ -11,6 +12,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 
 #include "brookesia/service_helper/agent/deepseek.hpp"
 #include "brookesia/service_helper/agent/manager.hpp"
@@ -46,6 +48,12 @@ constexpr const char *PATH_HINT = "/ai_voice/page/card/hint";
 
 constexpr const char *PATH_SETTINGS_HOST = "/ai_settings/page/card/server_host/value_box/value";
 constexpr const char *PATH_SETTINGS_PORT = "/ai_settings/page/card/server_port/value_box/value";
+constexpr const char *PATH_SETTINGS_FOLLOW_UP =
+    "/ai_settings/page/card/follow_up/value_box/value";
+constexpr const char *PATH_SETTINGS_BACKGROUND_STATE =
+    "/ai_settings/page/card/background_listen/state";
+constexpr const char *PATH_SETTINGS_BACKGROUND_SUBTITLE =
+    "/ai_settings/page/card/background_listen/text/subtitle";
 constexpr const char *PATH_SETTINGS_HINT = "/ai_settings/page/hint";
 
 constexpr const char *ACTION_STOP = "ai.stop";
@@ -53,6 +61,18 @@ constexpr const char *ACTION_SETTINGS_OPEN = "ai.settings.open";
 constexpr const char *ACTION_SETTINGS_CLOSE = "ai.settings.close";
 constexpr const char *ACTION_EDIT_HOST = "ai.edit.server_host";
 constexpr const char *ACTION_EDIT_PORT = "ai.edit.server_port";
+constexpr const char *ACTION_EDIT_FOLLOW_UP = "ai.edit.follow_up";
+constexpr const char *ACTION_TOGGLE_BACKGROUND = "ai.toggle.background";
+
+/* The AI voice app owns these preferences; keep them out of ServerConfig so
+ * the System Monitor app's address edits cannot reset them. Default true
+ * preserves the previous "keep listening in another app" behaviour. */
+constexpr const char *NVS_NAMESPACE_AI = "ai_voice";
+constexpr const char *NVS_KEY_BACKGROUND_LISTEN = "bg_listen";
+constexpr const char *NVS_KEY_FOLLOW_UP_SECONDS = "follow_up_s";
+constexpr int DEFAULT_FOLLOW_UP_SECONDS = 6;
+constexpr int MIN_FOLLOW_UP_SECONDS = 3;
+constexpr int MAX_FOLLOW_UP_SECONDS = 30;
 
 constexpr const char *FLOW_ACTION_OPEN_SETTINGS = "open_settings";
 constexpr const char *FLOW_ACTION_CLOSE_SETTINGS = "close_settings";
@@ -60,6 +80,58 @@ constexpr const char *FLOW_ACTION_CLOSE_SETTINGS = "close_settings";
 uint32_t now_ms()
 {
     return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+bool load_background_listening()
+{
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE_AI, NVS_READONLY, &handle) != ESP_OK) {
+        return true;
+    }
+    uint8_t value = 1;
+    const esp_err_t result = nvs_get_u8(handle, NVS_KEY_BACKGROUND_LISTEN, &value);
+    nvs_close(handle);
+    return (result == ESP_OK) ? (value != 0) : true;
+}
+
+void save_background_listening(bool enabled)
+{
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE_AI, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    if (nvs_set_u8(handle, NVS_KEY_BACKGROUND_LISTEN, enabled ? 1 : 0) == ESP_OK) {
+        (void)nvs_commit(handle);
+    }
+    nvs_close(handle);
+}
+
+int load_follow_up_seconds()
+{
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE_AI, NVS_READONLY, &handle) != ESP_OK) {
+        return DEFAULT_FOLLOW_UP_SECONDS;
+    }
+    uint8_t value = DEFAULT_FOLLOW_UP_SECONDS;
+    const esp_err_t result = nvs_get_u8(handle, NVS_KEY_FOLLOW_UP_SECONDS, &value);
+    nvs_close(handle);
+    if (result != ESP_OK) {
+        return DEFAULT_FOLLOW_UP_SECONDS;
+    }
+    return std::clamp<int>(value, MIN_FOLLOW_UP_SECONDS, MAX_FOLLOW_UP_SECONDS);
+}
+
+void save_follow_up_seconds(int seconds)
+{
+    const int clamped = std::clamp(seconds, MIN_FOLLOW_UP_SECONDS, MAX_FOLLOW_UP_SECONDS);
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE_AI, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    if (nvs_set_u8(handle, NVS_KEY_FOLLOW_UP_SECONDS, static_cast<uint8_t>(clamped)) == ESP_OK) {
+        (void)nvs_commit(handle);
+    }
+    nvs_close(handle);
 }
 
 std::string general_state_text(const std::string &state)
@@ -91,9 +163,10 @@ std::string general_state_text(const std::string &state)
     return state.empty() ? "未知" : state;
 }
 
-const char *provider_hint_text()
+std::string provider_hint_text(int follow_up_seconds)
 {
-    return "本地唤醒「Hi Miku」；回答后可直接继续提问，说「没事了」结束；只唤醒未提问时等 6 秒命令";
+    return "本地唤醒「Hi Miku」；回答后 " + std::to_string(follow_up_seconds) +
+           " 秒内可直接追问，没说话就回到待唤醒；说「没事了」结束";
 }
 
 } // namespace
@@ -178,6 +251,9 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
     keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
 
     load_settings();
+    BROOKESIA_LOGI(
+        "AI voice background listening=%d", background_listening_ ? 1 : 0
+    );
 
     /* Binding starts the AgentManager service (services are started on first
      * bind) and keeps it alive while the app is in the foreground. */
@@ -209,7 +285,7 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
         (void)context.gui().set_binding_value(
             PATH_AGENT_TEXT, "ai_agent_text", "说「Hi Miku」唤醒，之后可以连续对话"
         );
-        set_hint_text(context, provider_hint_text());
+        set_hint_text(context, provider_hint_text(follow_up_seconds_));
         start_conversation(context);
     }
 
@@ -235,12 +311,17 @@ std::expected<void, std::string> AiVoiceApp::on_stop(system::core::AppContext &c
 
 std::expected<void, std::string> AiVoiceApp::on_pause(system::core::AppContext &context)
 {
-    BROOKESIA_LOGI("AI voice app paused, keeping the conversation alive in background");
-    (void)context;
-
-    /* Keep the realtime session running so the wake word and tool calls still
-     * work while the user is in another app. Closing the app stops it. */
     foreground_ = false;
+
+    /* The setting only controls what happens after the user leaves this app.
+     * Foreground listening is always available, and closing the app stops the
+     * session regardless. */
+    if (!background_listening_ && conversation_started_) {
+        BROOKESIA_LOGI("AI voice app paused; background listening disabled, stopping session");
+        stop_conversation(context);
+    } else {
+        BROOKESIA_LOGI("AI voice app paused, keeping the conversation alive in background");
+    }
     return {};
 }
 
@@ -287,6 +368,8 @@ void AiVoiceApp::load_settings()
         server_ = {};
         BROOKESIA_LOGW("AI voice: no server IP/port configured");
     }
+    background_listening_ = load_background_listening();
+    follow_up_seconds_ = load_follow_up_seconds();
 }
 
 void AiVoiceApp::save_settings() const
@@ -294,6 +377,8 @@ void AiVoiceApp::save_settings() const
     if (!server_config::save(server_)) {
         BROOKESIA_LOGW("AI voice: failed to save the server address");
     }
+    save_background_listening(background_listening_);
+    save_follow_up_seconds(follow_up_seconds_);
 }
 
 bool AiVoiceApp::has_server() const
@@ -320,6 +405,7 @@ void AiVoiceApp::apply_agent_settings(system::core::AppContext &context)
         .model = RELAY_MODEL,
         .api_key = RELAY_API_KEY,
         .base_url = base_url,
+        .follow_up_timeout_ms = static_cast<uint32_t>(follow_up_seconds_) * 1000U,
     };
     auto set_info_result = AgentHelper::call_function_sync(
                                AgentHelper::FunctionId::SetAgentInfo,
@@ -389,6 +475,28 @@ void AiVoiceApp::subscribe_actions(system::core::AppContext &context)
         .handler = [this](const gui::Event &) {
             if (context_ != nullptr) {
                 edit_field(*context_, EditField::Port);
+            }
+        },
+    });
+    subscriptions.push_back({
+        .action = ACTION_EDIT_FOLLOW_UP,
+        .handler = [this](const gui::Event &) {
+            if (context_ != nullptr) {
+                edit_field(*context_, EditField::FollowUp);
+            }
+        },
+    });
+    subscriptions.push_back({
+        .action = ACTION_TOGGLE_BACKGROUND,
+        .handler = [this](const gui::Event &) {
+            background_listening_ = !background_listening_;
+            save_settings();
+            BROOKESIA_LOGI(
+                "AI voice background listening %s",
+                background_listening_ ? "enabled" : "disabled"
+            );
+            if (context_ != nullptr) {
+                refresh_settings_ui(*context_);
             }
         },
     });
@@ -627,7 +735,7 @@ void AiVoiceApp::close_settings(system::core::AppContext &context)
         (void)context.gui().set_binding_value(
             PATH_AGENT_TEXT, "ai_agent_text", "说「Hi Miku」唤醒，之后可以连续对话"
         );
-        set_hint_text(context, provider_hint_text());
+        set_hint_text(context, provider_hint_text(follow_up_seconds_));
         start_conversation(context);
     }
 }
@@ -650,11 +758,16 @@ void AiVoiceApp::edit_field(system::core::AppContext &context, EditField field)
         options.initial_text = std::to_string(server_.port);
         options.max_length = 5;
         break;
+    case EditField::FollowUp:
+        options.title = "追问等待（秒）";
+        options.initial_text = std::to_string(follow_up_seconds_);
+        options.max_length = 2;
+        break;
     default:
         return;
     }
     options.placeholder = "请输入";
-    options.mode = "text";
+    options.mode = (field == EditField::FollowUp) ? "number" : "text";
     options.allowed_modes = {"text", "upper", "number", "special"};
 
     editing_field_ = field;
@@ -712,6 +825,24 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
         server_.port = static_cast<uint16_t>(value);
         break;
     }
+    case EditField::FollowUp: {
+        const std::string &text = result.text;
+        int value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        if ((parsed.ec != std::errc()) || (parsed.ptr != text.data() + text.size()) ||
+                (value < MIN_FOLLOW_UP_SECONDS) || (value > MAX_FOLLOW_UP_SECONDS)) {
+            if (context_ != nullptr) {
+                set_hint_text(
+                    *context_,
+                    "追问等待应为 " + std::to_string(MIN_FOLLOW_UP_SECONDS) + "-" +
+                    std::to_string(MAX_FOLLOW_UP_SECONDS) + " 秒，例如 6"
+                );
+            }
+            return;
+        }
+        follow_up_seconds_ = value;
+        break;
+    }
     default:
         return;
     }
@@ -725,6 +856,15 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
 
     if (!has_server()) {
         set_hint_text(*context_, "请填写电脑服务器的 IP 和端口");
+        return;
+    }
+
+    /* A follow-up timeout change applies to the running agent immediately; a
+     * host/port change needs a restart because the HTTP base URL changed. */
+    if (field == EditField::FollowUp) {
+        if (conversation_started_) {
+            apply_agent_settings(*context_);
+        }
         return;
     }
 
@@ -742,12 +882,37 @@ void AiVoiceApp::refresh_settings_ui(system::core::AppContext &context)
     (void)context.gui().set_binding_value(
         PATH_SETTINGS_PORT, "ai_server_port_value", std::to_string(server_.port)
     );
+    (void)context.gui().set_binding_value(
+        PATH_SETTINGS_FOLLOW_UP, "ai_follow_up_value", std::to_string(follow_up_seconds_) + " 秒"
+    );
+    BROOKESIA_LOGI("AI settings follow-up=%d s", follow_up_seconds_);
+    /* The settings screen is not mounted while the chat screen is showing;
+     * skip the update then so the GUI runtime does not log a missing-view
+     * warning on every app start. */
+    if (context.gui().get_view_frame(PATH_SETTINGS_BACKGROUND_STATE)) {
+        (void)context.gui().set_text(
+            PATH_SETTINGS_BACKGROUND_STATE,
+            background_listening_ ? "已开启" : "已关闭"
+        );
+        (void)context.gui().set_text(
+            PATH_SETTINGS_BACKGROUND_SUBTITLE,
+            background_listening_ ? "已开启：离开此应用仍可唤醒"
+                                  : "已关闭：离开此应用将停止唤醒"
+        );
+        BROOKESIA_LOGI(
+            "AI settings background listening=%d", background_listening_ ? 1 : 0
+        );
+    }
 
     std::string hint = "只填电脑 IP 和端口；模型、Key、ASR 在电脑端 pc_monitor_agent.py 配置";
     if (has_server()) {
         hint = "当前服务器：" + server_config::base_url(server_) +
                "\nAI 对话和系统监控共用此地址；模型、Key 在电脑端配置";
     }
+    hint += background_listening_
+            ? "\n后台监听：开启（离开应用仍可唤醒）"
+            : "\n后台监听：关闭（离开应用停止唤醒）";
+    hint += "\n追问等待：" + std::to_string(follow_up_seconds_) + " 秒";
     (void)context.gui().set_binding_value(PATH_SETTINGS_HINT, "ai_settings_hint", hint);
 }
 

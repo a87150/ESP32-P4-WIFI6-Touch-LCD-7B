@@ -9,12 +9,16 @@
                 "pageHeight": "${expr(${env.heightDp} - 88dp)}",
                 "gap": "12dp",
                 "headerHeight": "56dp",
+                "headerButtonWidth": "76dp",
+                "headerButtonHeight": "40dp",
+                "headerButtonRadius": "12dp",
+                "cardHeight": "${expr(${env.heightDp} / 3)}",
                 "cardRadius": "20dp",
                 "cardPadding": "24dp",
                 "cardGap": "14dp",
                 "buttonHeight": "56dp",
                 "buttonRadius": "14dp",
-                "rowHeight": "68dp",
+                "rowHeight": "66dp",
                 "rowRadius": "12dp",
                 "rowPadding": "16dp",
                 "backWidth": "96dp"
@@ -26,6 +30,7 @@
                 "agent": "22sp",
                 "hint": "14sp",
                 "button": "18sp",
+                "headerButton": "16sp",
                 "rowTitle": "16sp",
                 "rowValue": "16sp"
             }

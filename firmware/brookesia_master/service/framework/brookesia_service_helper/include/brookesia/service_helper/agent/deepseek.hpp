@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include <cstdint>
+
 #include "brookesia/lib_utils/describe_helpers.hpp"
 #include "brookesia/service_manager/helper/base.hpp"
 #include "manager.hpp"
@@ -26,6 +28,8 @@ public:
         std::string model;    ///< Chat model identifier used for requests.
         std::string api_key;  ///< API key used for authentication.
         std::string base_url; ///< Optional API base URL (empty means api.deepseek.com).
+        /// Silence window after a wake/reply before returning to wake-word standby.
+        uint32_t follow_up_timeout_ms = 6000;
     };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -83,7 +87,7 @@ public:
 /////////////////////////// The following are the describe macros //////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 BROOKESIA_DESCRIBE_STRUCT(
-    Deepseek::Info, (), (model, api_key, base_url)
+    Deepseek::Info, (), (model, api_key, base_url, follow_up_timeout_ms)
 );
 BROOKESIA_DESCRIBE_ENUM(Deepseek::FunctionId, Max);
 BROOKESIA_DESCRIBE_ENUM(Deepseek::EventId, Max);

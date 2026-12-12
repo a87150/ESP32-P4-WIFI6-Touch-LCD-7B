@@ -52,6 +52,7 @@ private:
         None,
         Host,
         Port,
+        FollowUp,
     };
 
     void load_settings();
@@ -83,6 +84,8 @@ private:
     service::ServiceBinding agent_binding_;
     bool foreground_ = false;
     bool conversation_started_ = false;
+    bool background_listening_ = true;
+    int follow_up_seconds_ = 6;
     bool restart_pending_ = false;
     bool speaking_ = false;
     bool listening_ = false;

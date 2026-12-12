@@ -95,26 +95,6 @@
                     },
                     "children": [
                         {
-                            "type": "label",
-                            "id": "title",
-                            "commonProps": {
-                                "clickable": false
-                            },
-                            "labelProps": {
-                                "text": "AI 语音助手"
-                            },
-                            "style": {
-                                "textColor": "#f4f7fd",
-                                "fontSize": "${constant.ai.font.title}",
-                                "font": "${font.zh_CN}"
-                            },
-                            "placement": {
-                                "mode": "flow",
-                                "width": "wrap",
-                                "height": "wrap"
-                            }
-                        },
-                        {
                             "type": "container",
                             "id": "spacer",
                             "commonProps": {
@@ -152,8 +132,120 @@
                                 "width": "wrap",
                                 "height": "wrap"
                             }
+                        },
+                        {
+                            "type": "button",
+                            "id": "stop_btn",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.stop"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#3a1b1b",
+                                "radius": "${constant.ai.layout.headerButtonRadius}",
+                                "borderWidth": "0dp",
+                                "opacity": 220
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "mainAlign": "center",
+                                "crossAlign": "center"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "${constant.ai.layout.headerButtonWidth}",
+                                "height": "${constant.ai.layout.headerButtonHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "text",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "停止"
+                                    },
+                                    "style": {
+                                        "textColor": "#f0b8b8",
+                                        "fontSize": "${constant.ai.font.headerButton}",
+                                        "font": "${font.zh_CN}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "settings_btn",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.settings.open"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#1b2740",
+                                "radius": "${constant.ai.layout.headerButtonRadius}",
+                                "borderWidth": "0dp",
+                                "opacity": 220
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "mainAlign": "center",
+                                "crossAlign": "center"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "${constant.ai.layout.headerButtonWidth}",
+                                "height": "${constant.ai.layout.headerButtonHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "text",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "设置"
+                                    },
+                                    "style": {
+                                        "textColor": "#c7d3e6",
+                                        "fontSize": "${constant.ai.font.headerButton}",
+                                        "font": "${font.zh_CN}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                }
+                            ]
                         }
                     ]
+                },
+                {
+                    "type": "container",
+                    "id": "spacer",
+                    "commonProps": {
+                        "clickable": false
+                    },
+                    "style": {
+                        "padding": "0dp"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "match",
+                        "height": "wrap",
+                        "flexGrow": 1
+                    }
                 },
                 {
                     "type": "container",
@@ -180,8 +272,7 @@
                     "placement": {
                         "mode": "flow",
                         "width": "match",
-                        "height": "wrap",
-                        "flexGrow": 1
+                        "height": "${constant.ai.layout.cardHeight}"
                     },
                     "children": [
                         {
@@ -253,7 +344,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "回答完 6 秒内可以直接追问；没说话就回到待唤醒"
+                                "text": "回答后可以直接追问；没说话就回到待唤醒"
                             },
                             "style": {
                                 "textColor": "#6b7a90",
@@ -266,102 +357,6 @@
                             "placement": {
                                 "mode": "flow",
                                 "width": "match",
-                                "height": "wrap"
-                            }
-                        }
-                    ]
-                },
-                {
-                    "type": "button",
-                    "id": "stop_btn",
-                    "events": [
-                        {
-                            "type": "clicked",
-                            "action": "ai.stop"
-                        }
-                    ],
-                    "style": {
-                        "bgColor": "#3a1b1b",
-                        "radius": "${constant.ai.layout.buttonRadius}",
-                        "borderWidth": "0dp",
-                        "opacity": 220
-                    },
-                    "layout": {
-                        "type": "flex",
-                        "mainAlign": "center",
-                        "crossAlign": "center"
-                    },
-                    "placement": {
-                        "mode": "flow",
-                        "width": "match",
-                        "height": "${constant.ai.layout.buttonHeight}"
-                    },
-                    "children": [
-                        {
-                            "type": "label",
-                            "id": "text",
-                            "commonProps": {
-                                "clickable": false
-                            },
-                            "labelProps": {
-                                "text": "停止"
-                            },
-                            "style": {
-                                "textColor": "#f0b8b8",
-                                "fontSize": "${constant.ai.font.button}",
-                                "font": "${font.zh_CN}"
-                            },
-                            "placement": {
-                                "mode": "flow",
-                                "width": "wrap",
-                                "height": "wrap"
-                            }
-                        }
-                    ]
-                },
-                {
-                    "type": "button",
-                    "id": "settings_btn",
-                    "events": [
-                        {
-                            "type": "clicked",
-                            "action": "ai.settings.open"
-                        }
-                    ],
-                    "style": {
-                        "bgColor": "#1b2740",
-                        "radius": "${constant.ai.layout.buttonRadius}",
-                        "borderWidth": "0dp",
-                        "opacity": 220
-                    },
-                    "layout": {
-                        "type": "flex",
-                        "mainAlign": "center",
-                        "crossAlign": "center"
-                    },
-                    "placement": {
-                        "mode": "flow",
-                        "width": "match",
-                        "height": "${constant.ai.layout.buttonHeight}"
-                    },
-                    "children": [
-                        {
-                            "type": "label",
-                            "id": "text",
-                            "commonProps": {
-                                "clickable": false
-                            },
-                            "labelProps": {
-                                "text": "设置"
-                            },
-                            "style": {
-                                "textColor": "#c7d3e6",
-                                "fontSize": "${constant.ai.font.button}",
-                                "font": "${font.zh_CN}"
-                            },
-                            "placement": {
-                                "mode": "flow",
-                                "width": "wrap",
                                 "height": "wrap"
                             }
                         }

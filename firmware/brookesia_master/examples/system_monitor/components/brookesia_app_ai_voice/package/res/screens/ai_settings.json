@@ -110,7 +110,7 @@
                                 "clickable": false
                             },
                             "labelProps": {
-                                "text": "服务器设置"
+                                "text": "语音设置"
                             },
                             "style": {
                                 "textColor": "#f4f7fd",
@@ -136,14 +136,14 @@
                         "flexFlow": "column",
                         "mainAlign": "start",
                         "crossAlign": "stretch",
-                        "gap": "14dp"
+                        "gap": "10dp"
                     },
                     "style": {
                         "bgColor": "#0d1626",
                         "radius": "${constant.ai.layout.cardRadius}",
                         "borderWidth": "1dp",
                         "borderColor": "#1b2740",
-                        "padding": "${constant.ai.layout.cardPadding}"
+                        "padding": "20dp"
                     },
                     "placement": {
                         "mode": "flow",
@@ -342,6 +342,216 @@
                                             }
                                         }
                                     ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "follow_up",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.edit.follow_up"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "start",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "追问等待"
+                                    },
+                                    "style": {
+                                        "textColor": "#8fa3bf",
+                                        "fontSize": "${constant.ai.font.rowTitle}",
+                                        "font": "${font.zh_CN}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "value_box",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "end",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": "0dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "value",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": ""
+                                            },
+                                            "style": {
+                                                "textColor": "#f4f7fd",
+                                                "fontSize": "${constant.ai.font.rowValue}",
+                                                "font": "${font.zh_CN}"
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "ai_follow_up_value"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "id": "background_listen",
+                            "events": [
+                                {
+                                    "type": "clicked",
+                                    "action": "ai.toggle.background"
+                                }
+                            ],
+                            "style": {
+                                "bgColor": "#111c30",
+                                "radius": "${constant.ai.layout.rowRadius}",
+                                "borderWidth": "0dp",
+                                "padding": "${constant.ai.layout.rowPadding}"
+                            },
+                            "layout": {
+                                "type": "flex",
+                                "flexFlow": "row",
+                                "mainAlign": "spaceBetween",
+                                "crossAlign": "center",
+                                "gap": "16dp"
+                            },
+                            "placement": {
+                                "mode": "flow",
+                                "width": "match",
+                                "height": "${constant.ai.layout.rowHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "container",
+                                    "id": "text",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "column",
+                                        "mainAlign": "center",
+                                        "crossAlign": "start",
+                                        "gap": "2dp"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "match",
+                                        "flexGrow": 1
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "title",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": "后台监听"
+                                            },
+                                            "style": {
+                                                "textColor": "#8fa3bf",
+                                                "fontSize": "${constant.ai.font.rowTitle}",
+                                                "font": "${font.zh_CN}"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        },
+                                        {
+                                            "type": "label",
+                                            "id": "subtitle",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "labelProps": {
+                                                "text": "已开启：离开此应用仍可唤醒"
+                                            },
+                                            "style": {
+                                                "textColor": "#6b7a90",
+                                                "fontSize": "${constant.ai.font.hint}",
+                                                "font": "${font.zh_CN}"
+                                            },
+                                            "placement": {
+                                                "mode": "flow",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "state",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "已开启"
+                                    },
+                                    "style": {
+                                        "textColor": "#7ee2b8",
+                                        "fontSize": "${constant.ai.font.rowValue}",
+                                        "font": "${font.zh_CN}"
+                                    },
+                                    "placement": {
+                                        "mode": "flow",
+                                        "width": "wrap",
+                                        "height": "wrap",
+                                        "alignSelf": "center"
+                                    }
                                 }
                             ]
                         }

@@ -58,15 +58,14 @@ constexpr uint32_t SILENCE_MS = 1500;
  * become an ASR upload. */
 constexpr uint32_t MIN_SPEECH_MS = 300;
 constexpr uint32_t MAX_RECORD_MS = 12000;
-constexpr uint32_t NO_SPEECH_TIMEOUT_MS = 6000;
 /* The speaker tail / codec pop when the follow-up microphone opens can be
  * louder than SPEECH_RMS_THRESHOLD for one 20 ms frame.  That used to mark
- * speech as started, then close the 6 s follow-up after only 800 ms of
- * silence, so the user's second sentence was never recorded.  Ignore VAD
- * onsets for the first 300 ms of a fresh (non-pre-roll) window. */
+ * speech as started, then close the configured follow-up window after only
+ * 800 ms of silence, so the user's second sentence was never recorded. Ignore
+ * VAD onsets for the first 300 ms of a fresh (non-pre-roll) window. */
 constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
-/* Hard cap for a hands-free session. The 6 s follow-up timeout handles normal
- * silence, but room noise / a noisy ASR transcript can otherwise keep opening
+/* Hard cap for a hands-free session. The configured follow-up timeout handles
+ * normal silence, but room noise / a noisy ASR transcript can otherwise keep opening
  * new turns forever. After this much time without a new valid user command,
  * the agent drops back to the local wake word. */
 constexpr uint64_t SESSION_IDLE_TIMEOUT_US = 60ULL * 1000ULL * 1000ULL;
@@ -182,6 +181,11 @@ std::string strip_wake_word(std::string text)
          * when the utterance is Japanese. */
         "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",
         "ヘイ、ミク", "ヘイミク", "ねえ、ミク", "ねえミク",
+        /* Bare forms: the local KWS + confidence gate already accepted this
+         * turn, so a leading "Miku" is the wake word even when Whisper
+         * dropped the "Hi"/"嗨". */
+        "miku", "mike", "mick", "migu", "ミク",
+        "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
     };
     for (const auto *prefix : kPrefixes) {
         const size_t length = std::strlen(prefix);
@@ -233,6 +237,43 @@ bool has_wake_word(const std::string &text)
         }
     }
     return false;
+}
+
+/* A bare "Miku" is not enough to prove the user addressed the assistant:
+ * background music and videos mention Miku all the time.  A strong match is
+ * the full wake phrase (or a Whisper phonetic near-miss of it).  Only these
+ * bypass the short-turn confidence check below. */
+bool has_strong_wake_word(const std::string &text)
+{
+    const auto lower = to_lower_ascii(text);
+    static constexpr const char *kMarkers[] = {
+        "hi miku", "hi, miku", "hey miku", "hey, miku",
+        "hi mike", "hi, mike", "hi mick", "hi, mick", "hi mic", "hi, mic",
+        "hi migu", "hi, migu",
+        "hannik", "hanik", "haniku", "hi niku",
+        "hai miku", "hai, miku", "high miku", "high, miku",
+        "嗨米库", "嗨，米库", "嗨 米库", "嗨米酷", "嗨，米酷", "嗨 米酷",
+        "嗨米咕", "嗨，米咕", "嗨 米咕",
+        "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",
+        "ヘイ、ミク", "ヘイミク", "ねえ、ミク", "ねえミク",
+    };
+    for (const auto *marker : kMarkers) {
+        if (lower.find(marker) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t utf8_length(const std::string &text)
+{
+    size_t count = 0;
+    for (unsigned char ch : text) {
+        if ((ch & 0xC0) != 0x80) {
+            count++;
+        }
+    }
+    return count;
 }
 
 bool parse_percent(const std::string &text, int &value)
@@ -708,6 +749,7 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
                 return true;
             }
             wake_detected_us_ = esp_timer_get_time();
+            last_wake_score_.store(miku_kws_->last_score(), std::memory_order_relaxed);
             local_kws_turn_ = true;
             Event ev{};
             ev.type = EventType::WakeStart;
@@ -773,7 +815,7 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     const bool end_of_speech = speech_started_ && (silence_ms_ >= SILENCE_MS);
     /* A one-frame click is not an utterance.  Do not tear down the follow-up
      * window for it; discard the blip and keep the microphone open until the
-     * normal 6 s no-speech timeout. */
+     * configured no-speech timeout. */
     if (end_of_speech && (speech_ms_ < MIN_SPEECH_MS)) {
         ESP_LOGI(TAG, "Ignoring short VAD blip (%u ms); continue listening",
                  static_cast<unsigned>(speech_ms_));
@@ -789,10 +831,10 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     /* After a local wake word, close the turn if the user does not start
      * speaking. The agent then returns to the local Hi Miku spotter. */
     const bool idle_timeout = !speech_started_ && !awaiting_wake_.load() &&
-                              (record_ms_ >= NO_SPEECH_TIMEOUT_MS);
+                              (record_ms_ >= follow_up_timeout_ms_.load(std::memory_order_relaxed));
     /* MAX_RECORD_MS limits an actual utterance. It must not shorten the
      * no-speech follow-up window, otherwise the session ends after 12 s
-     * instead of the advertised 6 s. */
+     * instead of the configured wait. */
     const bool record_timeout = speech_started_ && (record_ms_ >= MAX_RECORD_MS);
     const bool timed_out = record_timeout || idle_timeout;
     const bool buffer_full = (pcm_length_ >= RECORD_MAX_BYTES);
@@ -834,12 +876,15 @@ bool Deepseek::set_info(const boost::json::object &info)
     }
 
     data_info_ = std::move(new_info);
+    follow_up_timeout_ms_.store(data_info_.follow_up_timeout_ms, std::memory_order_relaxed);
+    ESP_LOGI(TAG, "Follow-up timeout: %u ms", static_cast<unsigned>(data_info_.follow_up_timeout_ms));
     return true;
 }
 
 bool Deepseek::reset_data()
 {
     data_info_ = DeepseekInfo{};
+    follow_up_timeout_ms_.store(data_info_.follow_up_timeout_ms, std::memory_order_relaxed);
     ESP_LOGI(TAG, "Reset all data");
     return true;
 }
@@ -856,6 +901,11 @@ bool Deepseek::validate_info(DeepseekInfo &info)
     }
     if (info.base_url.empty()) {
         info.base_url = "https://api.deepseek.com";
+    }
+    /* The UI accepts 3-30 s. Clamp here as well so a stale or hand-written
+     * config cannot produce a zero-length microphone window. */
+    if ((info.follow_up_timeout_ms < 3000) || (info.follow_up_timeout_ms > 30000)) {
+        info.follow_up_timeout_ms = 6000;
     }
     return true;
 }
@@ -915,8 +965,8 @@ void Deepseek::worker_loop()
                 (void)set_listening(false);
                 continue;
             }
-            /* Backstop for a noisy room: the 6 s follow-up timeout normally
-             * closes the session, but repeated noise-triggered ASR turns can
+            /* Backstop for a noisy room: the configured follow-up timeout
+             * normally closes the session, but repeated noise-triggered ASR turns can
              * keep it open. After one minute without a real user command,
              * drop back to the local wake word. Do not fire while the reply
              * is being synthesized/played. */
@@ -956,21 +1006,11 @@ void Deepseek::worker_loop()
             process_utterance();
             break;
         case EventType::CancelRecording:
-            /* No usable speech in this window. A wake that never produced a
-             * command returns to the local spotter. A follow-up window after a
-             * real reply is different: a pause must not end the conversation,
-             * so reopen the microphone silently (the UI stays on "待唤醒"
-             * until the VAD actually hears speech). The 60 s session idle
-             * timeout still closes a genuinely abandoned session. */
+            /* No usable speech in this window. One follow-up window is allowed
+             * after a reply; if it is empty, return to the local spotter. Do
+             * not reopen the microphone silently: that made the board look
+             * like it was listening without a wake word. */
             (void)set_listening(false);
-            if (follow_up_turn_.load() && follow_up_from_command_.load() &&
-                    conversation_active_.load() &&
-                    (esp_timer_get_time() - last_user_activity_us_.load() < SESSION_IDLE_TIMEOUT_US)) {
-                ESP_LOGI(TAG, "No speech in follow-up; reopening window");
-                worker_busy_ = false;
-                begin_recording();
-                break;
-            }
             conversation_active_ = false;
             awaiting_wake_ = true;
             follow_up_turn_ = false;
@@ -1375,37 +1415,51 @@ void Deepseek::process_utterance()
 
     ESP_LOGI(TAG, "ASR: %s", text.c_str());
 
-    /* The local spotter is the authoritative wake gate. Whisper sometimes
-     * drops or badly misspells "Hi Miku" even though the spotter clearly
-     * heard it; rejecting the turn here turned a real wake into "can't
-     * wake". Keep the transcript and let it become the first command.
-     * strip_wake_word() below still removes a recognized wake phrase, and a
-     * wake-only clip becomes an empty transcript and opens the follow-up
-     * window as before. */
-    if (!text.empty() && local_kws_turn_.load() && !follow_up_turn_.load() &&
-            !has_wake_word(text)) {
-        ESP_LOGW(TAG, "ASR has no wake word; accepting local KWS wake");
+    /* The local spotter opens the turn, but background media (a Miku song,
+     * TV, or a video) can produce a high-scoring hit. Whisper usually keeps
+     * the full "Hi Miku" phrase; accept that unconditionally. If the
+     * transcript has no full wake phrase, only accept a short turn with a
+     * very confident spotter score. This preserves a real command whose wake
+     * word was dropped while rejecting long media transcripts. */
+    if (!text.empty() && local_kws_turn_.load() && !follow_up_turn_.load()) {
+        const bool strong_wake = has_strong_wake_word(text);
+        const float wake_score = last_wake_score_.load(std::memory_order_relaxed);
+        const bool short_turn = (speech_ms_ <= 3500) && (utf8_length(text) <= 24);
+        if (!strong_wake && !(short_turn && (wake_score >= 0.97f))) {
+            ESP_LOGW(
+                TAG,
+                "Ignoring likely false wake (wake=%d score=%d/1000 speech=%u ms len=%u)",
+                has_wake_word(text) ? 1 : 0,
+                static_cast<int>(wake_score * 1000.0f),
+                static_cast<unsigned>(speech_ms_),
+                static_cast<unsigned>(utf8_length(text))
+            );
+            end_conversation("");
+            return;
+        }
+        if (!has_wake_word(text)) {
+            ESP_LOGW(TAG, "ASR has no wake word; accepting short confident local KWS turn");
+        }
     }
 
+    /* Keep the raw transcript so an empty ASR result (silence/noise after a
+     * false KWS hit) is not mistaken for a wake-only turn. Only a non-empty
+     * transcript that strips down to nothing is a real "Hi Miku" wake. */
+    const std::string raw_text = text;
     text = strip_wake_word(std::move(text));
     if (text.empty()) {
-        /* The PC agent also returns an empty transcript after filtering a
-         * known Whisper hallucination. In a follow-up window that means the
-         * speaker had no usable command, so end the session instead of
-         * re-opening the microphone forever (which made the UI flicker
-         * between "待唤醒" and "聆听中"). */
+        if (raw_text.empty()) {
+            /* The PC agent returns an empty transcript for silence, noise and
+             * filtered hallucinations. A local KWS false positive must not
+             * produce "我在" and another listening window. */
+            ESP_LOGI(TAG, "Empty ASR after wake; returning to wake word");
+            end_conversation("");
+            return;
+        }
+        /* In a follow-up window, an empty/filtered transcript means the
+         * speaker had no usable command. End the session instead of silently
+         * reopening the microphone; a new "Hi Miku" is required. */
         if (follow_up_turn_.load()) {
-            /* A command-triggered follow-up stays open through a bad/noisy
-             * transcript; do not end the conversation just because this one
-             * window was filtered. A wake that never produced a command still
-             * falls through and returns to standby. */
-            if (follow_up_from_command_.load() &&
-                    (esp_timer_get_time() - last_user_activity_us_.load() < SESSION_IDLE_TIMEOUT_US)) {
-                ESP_LOGI(TAG, "No valid speech in follow-up; reopening window");
-                worker_busy_ = false;
-                begin_recording();
-                return;
-            }
             ESP_LOGI(TAG, "No valid speech in follow-up; returning to wake word");
             end_conversation("");
             return;

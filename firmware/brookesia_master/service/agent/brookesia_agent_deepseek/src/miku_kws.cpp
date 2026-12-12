@@ -52,7 +52,7 @@ constexpr int kDetectHits = 2;
  * mostly silence, so the two-hit rule never fires. Accept one very strong
  * window as a wake; the first ASR turn still verifies the wake word before a
  * reply, so a rare false positive only costs one short upload. */
-constexpr float kStrongHitThreshold = 0.88f;
+constexpr float kStrongHitThreshold = 0.97f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -60,12 +60,12 @@ constexpr uint32_t kRefractoryMs = 2000;
  * while the false wake windows observed at runtime were mostly below 60.
  * Reject those windows before the expensive mel/CNN pass and record a miss so
  * a stale high score cannot combine with a silent window. */
-constexpr float kMinWindowRms = 65.0f;
+constexpr float kMinWindowRms = 75.0f;
 /* A single loud click can also score near 1.0 while containing almost no
  * speech. Require at least 80 ms of speech-like energy in the 1 s window
  * before running the model. A real "Hi Miku" has several hundred ms. */
 constexpr float kMinSpeechFrameRms = 65.0f;
-constexpr int kMinSpeechFrames = 3;
+constexpr int kMinSpeechFrames = 8;
 /* Two hits in the last four 250 ms windows. A slower or quieter "Hi Miku"
  * may peak in only one window; four windows give it a second chance without
  * accepting a single isolated noise spike. */
@@ -514,7 +514,11 @@ void MikuKws::task_loop()
                          ((state_->history & 2) ? 1 : 0) +
                          ((state_->history & 4) ? 1 : 0) +
                          ((state_->history & 8) ? 1 : 0);
-        const bool strong_hit = score >= kStrongHitThreshold;
+        /* A single high score is only trusted when the window also contains a
+         * substantial speech-like section. This keeps a clean short wake
+         * working while rejecting a loud click/noise that the CNN scores near
+         * 1.0. */
+        const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 12);
         if ((hits >= kDetectHits) || strong_hit) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {
