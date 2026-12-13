@@ -27,6 +27,7 @@ public:
         ListApps,
         RequestCloseApp,
         StartApp,
+        PauseApp,
         StopApp,
         ShowLoading,
         HideLoading,
@@ -105,6 +106,7 @@ BROOKESIA_DESCRIBE_ENUM(
     ListApps,
     RequestCloseApp,
     StartApp,
+    PauseApp,
     StopApp,
     ShowLoading,
     HideLoading,
@@ -156,6 +158,7 @@ private:
     service::FunctionResult list_apps();
     service::FunctionResult request_close_app(service::FunctionParameterMap &&params);
     service::FunctionResult start_app(service::FunctionParameterMap &&params);
+    service::FunctionResult pause_app(service::FunctionParameterMap &&params);
     service::FunctionResult stop_app(service::FunctionParameterMap &&params);
     service::FunctionResult show_loading();
     service::FunctionResult hide_loading();

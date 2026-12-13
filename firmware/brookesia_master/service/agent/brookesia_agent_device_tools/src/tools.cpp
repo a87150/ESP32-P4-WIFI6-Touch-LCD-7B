@@ -231,6 +231,48 @@ std::string tool_open_app(const cJSON *args)
                );
     }
 
+    /* Opening another app used to leave AI Voice in the Running state. It was
+     * then neither foreground nor paused, so the Shell status bar could not
+     * list it, tapping its launcher icon did nothing, and it kept listening.
+     * Pause the current visible app first so it becomes a background task that
+     * can be resumed from the status bar. The Shell itself is not visible and
+     * is skipped here. */
+    auto active = system_core->call_function_sync(
+                      "GetActiveApp", service::FunctionParameterMap{}, TOOL_TIMEOUT_MS
+                  );
+    if (active.success && active.data.has_value() &&
+            std::holds_alternative<boost::json::object>(*active.data)) {
+        const auto &active_app = std::get<boost::json::object>(*active.data);
+        auto active_id_it = active_app.find("app_id");
+        int64_t active_id = -1;
+        if ((active_id_it != active_app.end()) &&
+                get_json_integer(active_id_it->value(), active_id) &&
+                (active_id >= 0) && (active_id != matched_app_id)) {
+            bool visible = true;
+            auto manifest_it = active_app.find("manifest");
+            if ((manifest_it != active_app.end()) && manifest_it->value().is_object()) {
+                const auto &manifest = manifest_it->value().as_object();
+                auto visible_it = manifest.find("visible");
+                if ((visible_it != manifest.end()) && visible_it->value().is_bool()) {
+                    visible = visible_it->value().as_bool();
+                }
+            }
+            if (visible) {
+                boost::json::object pause_params;
+                pause_params["AppId"] = active_id;
+                auto pause = system_core->call_function_sync("PauseApp", pause_params, TOOL_TIMEOUT_MS);
+                if (!pause.success) {
+                    ESP_LOGW(
+                        TAG, "Failed to pause the current app before opening '%s': %s",
+                        wanted.c_str(), pause.error_message.c_str()
+                    );
+                } else {
+                    ESP_LOGI(TAG, "Paused app %lld before opening '%s'", static_cast<long long>(active_id), wanted.c_str());
+                }
+            }
+        }
+    }
+
     boost::json::object params;
     params["AppId"] = matched_app_id;
     auto start = system_core->call_function_sync("StartApp", params, TOOL_TIMEOUT_MS);

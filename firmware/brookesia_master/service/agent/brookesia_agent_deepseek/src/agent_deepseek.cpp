@@ -1435,7 +1435,7 @@ void Deepseek::process_utterance()
         const bool strong_wake = has_strong_wake_word(text);
         const float wake_score = last_wake_score_.load(std::memory_order_relaxed);
         const bool short_turn = (speech_ms_ <= 3500) && (utf8_length(text) <= 24);
-        if (!strong_wake && !(short_turn && (wake_score >= 0.97f))) {
+        if (!strong_wake && !(short_turn && (wake_score >= 0.85f))) {
             ESP_LOGW(
                 TAG,
                 "Ignoring likely false wake (wake=%d score=%d/1000 speech=%u ms len=%u)",
@@ -1467,9 +1467,26 @@ void Deepseek::process_utterance()
             return;
         }
         /* In a follow-up window, an empty/filtered transcript means the
-         * speaker had no usable command. End the session instead of silently
-         * reopening the microphone; a new "Hi Miku" is required. */
+         * speaker had no usable command. If it contains a full wake phrase,
+         * acknowledge it and keep the window open instead of silently ending;
+         * otherwise return to the local spotter. */
         if (follow_up_turn_.load()) {
+            if (has_strong_wake_word(raw_text)) {
+                ESP_LOGI(TAG, "Wake word in follow-up; acknowledging and listening");
+                (void)set_agent_speaking_text("我在");
+                play_tts("我在");
+                if (interrupt_.load()) {
+                    end_conversation("");
+                    return;
+                }
+                conversation_active_ = true;
+                awaiting_wake_ = false;
+                follow_up_turn_ = true;
+                follow_up_from_command_ = false;
+                worker_busy_ = false;
+                begin_recording();
+                return;
+            }
             ESP_LOGI(TAG, "No valid speech in follow-up; returning to wake word");
             end_conversation("");
             return;

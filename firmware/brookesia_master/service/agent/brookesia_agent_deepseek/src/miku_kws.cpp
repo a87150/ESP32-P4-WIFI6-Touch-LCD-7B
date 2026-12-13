@@ -52,7 +52,7 @@ constexpr int kDetectHits = 2;
  * mostly silence, so the two-hit rule never fires. Accept one very strong
  * window as a wake; the first ASR turn still verifies the wake word before a
  * reply, so a rare false positive only costs one short upload. */
-constexpr float kStrongHitThreshold = 0.97f;
+constexpr float kStrongHitThreshold = 0.90f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -524,7 +524,7 @@ void MikuKws::task_loop()
          * substantial speech-like section. This keeps a clean short wake
          * working while rejecting a loud click/noise that the CNN scores near
          * 1.0. */
-        const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 12);
+        const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 10);
         if ((hits >= kDetectHits) || strong_hit) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {

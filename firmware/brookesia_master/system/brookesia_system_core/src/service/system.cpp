@@ -476,6 +476,12 @@ constexpr std::array<FunctionSpec, static_cast<size_t>(SystemCoreHelper::Functio
             false,
         },
         {
+            "PauseApp",
+            "Pause an app and keep it resident in the background",
+            APP_ID_PARAMETERS,
+            false,
+        },
+        {
             "StopApp",
             "Stop an app",
             APP_ID_PARAMETERS,
@@ -763,6 +769,10 @@ service::ServiceBase::FunctionHandlerMap SystemService::get_function_handlers()
         },
         [this](FunctionParameterMap &&params)
         {
+            return pause_app(std::move(params));
+        },
+        [this](FunctionParameterMap &&params)
+        {
             return stop_app(std::move(params));
         },
         [this](FunctionParameterMap &&)
@@ -904,6 +914,22 @@ FunctionResult SystemService::start_app(FunctionParameterMap &&params)
         return make_error("Only native system apps can start other apps through SystemCore");
     }
     return service::ServiceBase::to_function_result(system_.start_app(to_app_id(*app_id)));
+}
+
+FunctionResult SystemService::pause_app(FunctionParameterMap &&params)
+{
+    auto app_id = get_number_param(params, BROOKESIA_DESCRIBE_TO_STR(SystemCoreHelper::AppIdParam::AppId));
+    if (!app_id) {
+        return make_error(app_id.error());
+    }
+    auto caller = get_runtime_caller(system_);
+    if (!caller) {
+        return make_error(caller.error());
+    }
+    if (caller->has_value() && !is_native_system_app(caller->value())) {
+        return make_error("Only native system apps can pause other apps through SystemCore");
+    }
+    return service::ServiceBase::to_function_result(system_.pause_app(to_app_id(*app_id)));
 }
 
 FunctionResult SystemService::stop_app(FunctionParameterMap &&params)

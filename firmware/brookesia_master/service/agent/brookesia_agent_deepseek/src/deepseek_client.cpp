@@ -5,6 +5,8 @@
  */
 #include "deepseek_client.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -46,6 +48,8 @@ constexpr const char *SYSTEM_PROMPT =
     "请保持以上性格和说话风格，但这是语音对话：回答要简短、自然、口语化，尽量控制在两句话以内；"
     "不要逐条复述设定，不要使用 Markdown、列表、代码块或表情符号。"
     "用户说中文就用中文回答，用户说日语就用日语回答；不要翻译成另一种语言。"
+    "用户说中文时必须使用简体中文，不要使用繁体字；即使用户的语音转写里出现繁体字，也一律用简体中文回答。"
+    "只有用户明确要求使用繁体中文时，才使用繁体中文。"
     "当用户要求打开应用、调节音量或调节屏幕亮度时，必须调用相应的工具，不要只描述操作。"
     "当用户问时间或日期时，必须调用 get_time；问天气时调用 get_weather，"
     "用户说了城市就把城市放进 location，没说就留空。"
@@ -376,6 +380,38 @@ bool Client::synthesize(const std::string &text, std::vector<uint8_t> &pcm, std:
                 return false;
             }
             pcm.assign(bytes + offset + 8, bytes + offset + 8 + chunk_size);
+            /* The PC synthesizer returns 16 kHz mono 16-bit PCM. Peak-normalize
+             * each utterance so quiet Miku/SAPI output uses the full codec
+             * range; a plain volume increase cannot fix low-amplitude samples.
+             * Cap the boost to avoid amplifying silence/noise excessively. */
+            constexpr int32_t TARGET_PEAK = 32000;
+            constexpr double MAX_GAIN = 4.0;
+            int32_t peak = 0;
+            for (size_t i = 0; i + 1 < pcm.size(); i += 2) {
+                const auto raw = static_cast<uint16_t>(pcm[i]) |
+                                 (static_cast<uint16_t>(pcm[i + 1]) << 8);
+                const int32_t sample = static_cast<int16_t>(raw);
+                peak = std::max(peak, (sample < 0) ? -sample : sample);
+            }
+            if (peak > 0) {
+                const double gain = std::min(MAX_GAIN, static_cast<double>(TARGET_PEAK) / peak);
+                if (gain > 1.0) {
+                    for (size_t i = 0; i + 1 < pcm.size(); i += 2) {
+                        const auto raw = static_cast<uint16_t>(pcm[i]) |
+                                         (static_cast<uint16_t>(pcm[i + 1]) << 8);
+                        const int32_t sample = static_cast<int16_t>(raw);
+                        const int32_t amplified = std::clamp(
+                                                      static_cast<int32_t>(std::lround(sample * gain)),
+                                                      static_cast<int32_t>(-32768), static_cast<int32_t>(32767)
+                                                  );
+                        pcm[i] = static_cast<uint8_t>(amplified & 0xff);
+                        pcm[i + 1] = static_cast<uint8_t>((amplified >> 8) & 0xff);
+                    }
+                    ESP_LOGD(
+                        TAG, "TTS PCM peak %ld boosted by %.2fx", static_cast<long>(peak), gain
+                    );
+                }
+            }
             return true;
         }
         offset += 8 + chunk_size + (chunk_size & 1);

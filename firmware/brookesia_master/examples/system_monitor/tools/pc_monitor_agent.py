@@ -962,26 +962,42 @@ class LocalASR:
                         flush=True,
                     )
                 # Short Japanese utterances are often auto-detected as English
-                # with low confidence, and Whisper then translates them instead
-                # of transcribing them ("I'm going to call you" instead of
-                # "電話するね"). Retry as Japanese and prefer a decode that
-                # contains hiragana, which a forced Japanese transliteration of
-                # English usually lacks (it comes out as katakana).
-                if (
-                    detected
-                    and detected.lower() == "en"
+                # or Chinese. Whisper then translates/transcribes them instead
+                # of writing Japanese ("I'm going to call you" instead of
+                # "電話するね", or "現在幾點?" instead of "今、何時？"). The
+                # board would then answer in the wrong language. Retry as
+                # Japanese whenever the automatic decision is uncertain, and
+                # prefer a decode that contains kana. A Mandarin utterance
+                # decoded as Japanese almost always has a clearly worse score,
+                # so keep the original unless the Japanese decode is credible.
+                detected_language = detected.lower() if detected else ""
+                retry_ja = (
+                    detected_language == "en"
                     and (probability is None or probability < 0.55)
-                ):
+                ) or (
+                    detected_language == "zh"
+                    and (probability is None or probability < 0.80)
+                )
+                if retry_ja:
                     ja_text, _, ja_score = decode("ja", prompt)
                     hiragana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u309f")
                     kana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u30ff")
                     print(
-                        f"ASR low-confidence English retry: ja={ja_text!r} "
+                        f"ASR low-confidence {detected_language} retry: ja={ja_text!r} "
                         f"hiragana={hiragana} kana={kana} "
-                        f"score={ja_score:.2f} (en={score:.2f})",
+                        f"score={ja_score:.2f} ({detected_language}={score:.2f})",
                         flush=True,
                     )
-                    if hiragana >= 1 or (kana >= 2 and ja_score >= score + 0.1):
+                    if detected_language == "zh":
+                        accept_ja = (
+                            (hiragana >= 1 and ja_score >= score - 0.25)
+                            or (kana >= 2 and ja_score >= score - 0.10)
+                        )
+                    else:
+                        accept_ja = hiragana >= 1 or (
+                            kana >= 2 and ja_score >= score + 0.1
+                        )
+                    if accept_ja:
                         text = ja_text
                         detected = "ja"
                         score = ja_score
