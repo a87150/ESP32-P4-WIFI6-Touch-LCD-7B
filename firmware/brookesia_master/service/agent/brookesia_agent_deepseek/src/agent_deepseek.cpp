@@ -171,6 +171,12 @@ std::string strip_wake_word(std::string text)
          * otherwise a real local KWS wake is rejected after ASR. */
         "hannik", "hannik,", "hanik", "hanik,", "haniku", "haniku,",
         "hi niku", "hi, niku", "hai miku", "hai, miku", "high miku", "high, miku",
+        /* Whisper mixes the Chinese "嗨" with Latin "Miku" when the speaker
+         * says "Hi Miku" with Chinese intonation. Strip that whole prefix,
+         * not just the bare "Miku", so the model sees only the command. */
+        "嗨, miku", "嗨 miku", "嗨,miku", "嗨miku", "嗨，miku", "嗨， miku",
+        /* Japanese decoder spelling of the English wake word. */
+        "はにくー", "はにく", "ハニクー", "ハニク",
         /* Whisper frequently transliterates "Miku" as one of these in
          * Chinese speech. Keeping them here makes the wake word strip work
          * even when the PC ASR normalization is not available. */
@@ -225,6 +231,8 @@ bool has_wake_word(const std::string &text)
         "miku", "mike", "mick", "migu", "hi mic", "hi, mic",
         /* Phonetic near-misses produced by Whisper on the real mic. */
         "hannik", "hanik", "haniku", "hi niku", "hai miku", "high miku",
+        "嗨, miku", "嗨 miku", "嗨,miku", "嗨miku", "嗨，miku", "嗨， miku",
+        "はにく", "ハニク",
         /* Whisper often transliterates "Miku" into Chinese. */
         "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
         "嗨米库", "嗨米酷", "嗨米咕",
@@ -252,6 +260,8 @@ bool has_strong_wake_word(const std::string &text)
         "hi migu", "hi, migu",
         "hannik", "hanik", "haniku", "hi niku",
         "hai miku", "hai, miku", "high miku", "high, miku",
+        "嗨, miku", "嗨 miku", "嗨,miku", "嗨miku", "嗨，miku", "嗨， miku",
+        "はにく", "はにくー", "ハニク", "ハニクー",
         "嗨米库", "嗨，米库", "嗨 米库", "嗨米酷", "嗨，米酷", "嗨 米酷",
         "嗨米咕", "嗨，米咕", "嗨 米咕",
         "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",

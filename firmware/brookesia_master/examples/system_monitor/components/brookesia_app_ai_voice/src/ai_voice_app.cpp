@@ -238,7 +238,10 @@ std::expected<void, std::string> AiVoiceApp::on_start(system::core::AppContext &
     context_ = &context;
     foreground_ = true;
     conversation_started_ = false;
+    starting_ = false;
+    start_generation_++;
     restart_pending_ = false;
+    wake_pending_ = false;
     speaking_ = false;
     listening_ = false;
     thinking_ = false;
@@ -298,10 +301,13 @@ std::expected<void, std::string> AiVoiceApp::on_stop(system::core::AppContext &c
 
     foreground_ = false;
     restart_pending_ = false;
-    if (conversation_started_) {
-        stop_conversation(context);
-    }
+    wake_pending_ = false;
+    start_generation_++;
+    /* Do not send Stop from on_stop: the system tears down the agent binding
+     * immediately afterwards, and a Stop racing that teardown can panic in the
+     * audio/KWS cleanup. The service shutdown already stops the agent safely. */
     conversation_started_ = false;
+    starting_ = false;
     action_connections_.clear();
     agent_connections_.clear();
     agent_binding_ = service::ServiceBinding();
@@ -316,9 +322,9 @@ std::expected<void, std::string> AiVoiceApp::on_pause(system::core::AppContext &
     /* The setting only controls what happens after the user leaves this app.
      * Foreground listening is always available, and closing the app stops the
      * session regardless. */
-    if (!background_listening_ && conversation_started_) {
-        BROOKESIA_LOGI("AI voice app paused; background listening disabled, stopping session");
-        stop_conversation(context);
+    if (!background_listening_ && (conversation_started_ || starting_)) {
+        BROOKESIA_LOGI("AI voice app paused; background listening disabled, sleeping session");
+        sleep_conversation(context);
     } else {
         BROOKESIA_LOGI("AI voice app paused, keeping the conversation alive in background");
     }
@@ -336,9 +342,9 @@ std::expected<void, std::string> AiVoiceApp::on_resume(system::core::AppContext 
     const auto previous = server_;
     load_settings();
     if ((server_.host != previous.host) || (server_.port != previous.port)) {
-        if (conversation_started_) {
+        if (conversation_started_ || starting_) {
             restart_pending_ = true;
-            stop_conversation(context);
+            sleep_conversation(context);
         }
     }
 
@@ -523,6 +529,7 @@ void AiVoiceApp::subscribe_agent_events()
         }
         if (general_event == "Stopped") {
             conversation_started_ = false;
+            starting_ = false;
             speaking_ = false;
             listening_ = false;
             thinking_ = false;
@@ -533,8 +540,37 @@ void AiVoiceApp::subscribe_agent_events()
                 start_conversation(*context_);
                 return;
             }
+        } else if (general_event == "Slept") {
+            conversation_started_ = false;
+            starting_ = false;
+            speaking_ = false;
+            listening_ = false;
+            thinking_ = false;
+            thinking_since_ms_ = 0;
+            if (restart_pending_ && has_server()) {
+                BROOKESIA_LOGI("Agent slept; stopping before restarting with new settings");
+                stop_conversation(*context_);
+                return;
+            }
+            if (wake_pending_ && has_server()) {
+                BROOKESIA_LOGI("Agent slept; waking for the resumed app");
+                wake_pending_ = false;
+                start_conversation(*context_);
+                return;
+            }
+            set_status_text(*context_, "已暂停");
+        } else if (general_event == "Awake") {
+            conversation_started_ = true;
+            starting_ = false;
+            restart_pending_ = false;
+            wake_pending_ = false;
+            thinking_ = false;
+            thinking_since_ms_ = 0;
         } else if (general_event == "Started") {
             conversation_started_ = true;
+            starting_ = false;
+            restart_pending_ = false;
+            wake_pending_ = false;
             thinking_ = false;
             thinking_since_ms_ = 0;
         }
@@ -627,20 +663,94 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
         set_hint_text(context, "点「设置」填写电脑 IP 和端口；模型、Key 在电脑端配置");
         return;
     }
-    if (conversation_started_) {
+    if (conversation_started_ || starting_) {
+        return;
+    }
+
+    /* Reopening the app right after leaving it can race the previous Stop.
+     * The agent state machine rejects Start while it is still Stopping, which
+     * used to leave the screen on "停止中" with no working wake word. Wait for
+     * the Stopped event and retry from there instead. */
+    auto state_result = AgentHelper::call_function_sync<std::string>(
+                            AgentHelper::FunctionId::GetGeneralState
+                        );
+    const std::string state = state_result ? state_result.value() : std::string();
+    if (state == "Started") {
+        conversation_started_ = true;
+        starting_ = false;
+        wake_pending_ = false;
+        refresh_status(context);
+        return;
+    }
+    if (state == "Slept") {
+        BROOKESIA_LOGI("Agent is asleep; waking it");
+        starting_ = true;
+        wake_pending_ = false;
+        set_status_text(context, "唤醒中…");
+        const uint32_t generation = ++start_generation_;
+        auto wake_result = AgentHelper::call_function_async(
+                               AgentHelper::FunctionId::TriggerGeneralAction,
+                               BROOKESIA_DESCRIBE_TO_STR(AgentHelper::GeneralAction::WakeUp),
+                               [this, generation](service::FunctionResult &&result) {
+            if ((generation != start_generation_) || (context_ == nullptr)) {
+                return;
+            }
+            if (!result.success) {
+                BROOKESIA_LOGE("Failed to wake agent: %1%", result.error_message);
+                starting_ = false;
+                conversation_started_ = false;
+                set_status_text(*context_, "唤醒失败");
+                set_hint_text(*context_, result.error_message);
+            }
+            /* The Awake/Started event completes the transition. */
+        }
+                           );
+        if (!wake_result) {
+            starting_ = false;
+            set_status_text(context, "唤醒失败");
+        }
+        return;
+    }
+    if (state == "Sleeping") {
+        BROOKESIA_LOGI("Agent is sleeping; will wake after the Slept event");
+        wake_pending_ = true;
+        set_status_text(context, "休眠中…");
+        return;
+    }
+    if (state == "WakingUp") {
+        starting_ = true;
+        set_status_text(context, "唤醒中…");
+        return;
+    }
+    if (state == "Stopping") {
+        BROOKESIA_LOGI("Agent is still stopping; will start after the Stopped event");
+        restart_pending_ = true;
+        set_status_text(context, "正在停止，稍后自动启动…");
+        return;
+    }
+    if (state == "Starting") {
+        BROOKESIA_LOGI("Agent is already starting; waiting for the Started event");
+        starting_ = true;
+        set_status_text(context, "启动中…");
         return;
     }
 
     apply_agent_settings(context);
 
+    const uint32_t generation = ++start_generation_;
+    starting_ = true;
     set_status_text(context, "启动中…");
 
     auto activate_result = AgentHelper::call_function_async(
                                AgentHelper::FunctionId::TriggerGeneralAction,
                                BROOKESIA_DESCRIBE_TO_STR(AgentHelper::GeneralAction::Activate),
-                               [this](service::FunctionResult &&result) {
+                               [this, generation](service::FunctionResult &&result) {
+        if ((generation != start_generation_) || (context_ == nullptr)) {
+            return;
+        }
         if (!result.success) {
             BROOKESIA_LOGE("Failed to activate agent: %1%", result.error_message);
+            starting_ = false;
             conversation_started_ = false;
             if (context_ != nullptr) {
                 set_status_text(*context_, "激活失败");
@@ -654,7 +764,11 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
         auto start_result = AgentHelper::call_function_async(
                                 AgentHelper::FunctionId::TriggerGeneralAction,
                                 BROOKESIA_DESCRIBE_TO_STR(AgentHelper::GeneralAction::Start),
-                                [this](service::FunctionResult &&start) {
+                                [this, generation](service::FunctionResult &&start) {
+            if ((generation != start_generation_) || (context_ == nullptr)) {
+                return;
+            }
+            starting_ = false;
             if (!start.success) {
                 BROOKESIA_LOGE("Failed to start agent: %1%", start.error_message);
                 conversation_started_ = false;
@@ -662,10 +776,13 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
                     set_status_text(*context_, "启动失败");
                     set_hint_text(*context_, start.error_message);
                 }
+                return;
             }
+            conversation_started_ = true;
         }
                             );
         if (!start_result) {
+            starting_ = false;
             if (context_ != nullptr) {
                 set_status_text(*context_, "启动失败");
             }
@@ -673,22 +790,42 @@ void AiVoiceApp::start_conversation(system::core::AppContext &context)
     }
                            );
     if (!activate_result) {
+        starting_ = false;
         set_status_text(context, "启动失败");
         return;
     }
+}
 
-    conversation_started_ = true;
+void AiVoiceApp::sleep_conversation(system::core::AppContext &context)
+{
+    start_generation_++;
+    if (AgentHelper::is_available()) {
+        AgentHelper::call_function_async(
+            AgentHelper::FunctionId::TriggerGeneralAction,
+            BROOKESIA_DESCRIBE_TO_STR(AgentHelper::GeneralAction::Sleep)
+        );
+    }
+    conversation_started_ = false;
+    starting_ = false;
+    speaking_ = false;
+    listening_ = false;
+    thinking_ = false;
+    thinking_since_ms_ = 0;
+    set_status_text(context, "已暂停");
 }
 
 void AiVoiceApp::stop_conversation(system::core::AppContext &context)
 {
+    start_generation_++;
     if (AgentHelper::is_available()) {
+        /* Only used after the agent is already asleep, so audio/KWS are down. */
         AgentHelper::call_function_async(
             AgentHelper::FunctionId::TriggerGeneralAction,
             BROOKESIA_DESCRIBE_TO_STR(AgentHelper::GeneralAction::Stop)
         );
     }
     conversation_started_ = false;
+    starting_ = false;
     speaking_ = false;
     listening_ = false;
     thinking_ = false;
@@ -868,10 +1005,11 @@ void AiVoiceApp::handle_keyboard_result(const system::core::KeyboardResult &resu
         return;
     }
 
-    /* Settings changed: restart the session with the new server. */
-    if (conversation_started_) {
+    /* Settings changed: sleep first, then stop and start with the new server.
+     * Stopping directly from Started races the audio/KWS teardown. */
+    if (conversation_started_ || starting_) {
         restart_pending_ = true;
-        stop_conversation(*context_);
+        sleep_conversation(*context_);
     }
 }
 
@@ -941,6 +1079,32 @@ void AiVoiceApp::refresh_status(system::core::AppContext &context)
                             AgentHelper::FunctionId::GetGeneralState
                         );
     const std::string state = state_result ? state_result.value() : std::string();
+
+    /* Safety nets for missed events. The manager has no "Stopped" state; the
+     * stable states are Ready/Activated, Slept, Started. */
+    if ((state == "Started") && starting_) {
+        conversation_started_ = true;
+        starting_ = false;
+        wake_pending_ = false;
+    }
+    if (restart_pending_ && !starting_ && (state == "Slept") && has_server()) {
+        BROOKESIA_LOGI("Agent slept; retrying settings restart");
+        stop_conversation(context);
+        return;
+    }
+    if (wake_pending_ && !starting_ && (state == "Slept") && has_server()) {
+        BROOKESIA_LOGI("Agent slept; retrying deferred wake");
+        wake_pending_ = false;
+        start_conversation(context);
+        return;
+    }
+    if (restart_pending_ && !conversation_started_ && !starting_ &&
+            ((state == "Ready") || (state == "Activated")) && has_server()) {
+        BROOKESIA_LOGI("Agent stopped; retrying deferred start");
+        restart_pending_ = false;
+        start_conversation(context);
+        return;
+    }
 
     std::string text;
     if (speaking_) {

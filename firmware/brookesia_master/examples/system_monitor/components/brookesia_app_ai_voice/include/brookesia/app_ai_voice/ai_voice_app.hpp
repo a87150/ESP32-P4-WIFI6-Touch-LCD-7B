@@ -62,6 +62,7 @@ private:
     void subscribe_actions(system::core::AppContext &context);
     void subscribe_agent_events();
     void start_conversation(system::core::AppContext &context);
+    void sleep_conversation(system::core::AppContext &context);
     void stop_conversation(system::core::AppContext &context);
     void interrupt_conversation(system::core::AppContext &context);
     void open_settings(system::core::AppContext &context);
@@ -84,9 +85,12 @@ private:
     service::ServiceBinding agent_binding_;
     bool foreground_ = false;
     bool conversation_started_ = false;
+    bool starting_ = false;
+    uint32_t start_generation_ = 0;
     bool background_listening_ = true;
     int follow_up_seconds_ = 6;
     bool restart_pending_ = false;
+    bool wake_pending_ = false;
     bool speaking_ = false;
     bool listening_ = false;
     bool thinking_ = false;

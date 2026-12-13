@@ -229,15 +229,18 @@ void MikuKws::stop()
     if (!running_.exchange(false)) {
         return;
     }
+    bool exited = false;
     if ((stopped_sem_ != nullptr) && (task_ != nullptr)) {
-        /* The task checks running_ every 200 ms and gives the semaphore on
-         * exit.  Two seconds covers a slow inference plus scheduling. */
-        (void)xSemaphoreTake(stopped_sem_, pdMS_TO_TICKS(2000));
+        /* The task checks running_ every 200 ms, gives the semaphore, and
+         * deletes itself.  Two seconds covers a slow inference plus scheduling.
+         * Never call vTaskDelete on the handle after the task has exited: the
+         * handle is stale and a task function that merely returns can fault. */
+        exited = (xSemaphoreTake(stopped_sem_, pdMS_TO_TICKS(2000)) == pdTRUE);
     }
-    if (task_ != nullptr) {
+    if ((task_ != nullptr) && !exited) {
         vTaskDelete(task_);
-        task_ = nullptr;
     }
+    task_ = nullptr;
     if (stopped_sem_ != nullptr) {
         vSemaphoreDelete(stopped_sem_);
         stopped_sem_ = nullptr;
@@ -303,6 +306,9 @@ bool MikuKws::take_detection()
 void MikuKws::task_entry(void *arg)
 {
     static_cast<MikuKws *>(arg)->task_loop();
+    /* FreeRTOS task functions must not return: returning with a live task
+     * context faults on ESP32-P4 (instruction access at 0). */
+    vTaskDelete(nullptr);
 }
 
 void MikuKws::task_loop()
@@ -370,7 +376,7 @@ void MikuKws::task_loop()
             state_->history = static_cast<uint8_t>((state_->history << 1) & kHistoryMask);
             last_score_.store(0.0f, std::memory_order_relaxed);
             if ((++low_energy_counter % 20) == 0) {
-                ESP_LOGI(TAG, "low energy rms %.1f, skip inference", window_rms);
+                ESP_LOGD(TAG, "low energy rms %.1f, skip inference", window_rms);
             }
             continue;
         }
@@ -534,10 +540,8 @@ void MikuKws::task_loop()
         } else if (score > 0.55f) {
             ESP_LOGD(TAG, "score %.3f", score);
         }
-        /* Temporary diagnostic: one INFO line per second. Remove or lower to
-         * DEBUG once the wake threshold is tuned on the real board. */
         if ((++log_counter % 5) == 0) {
-            ESP_LOGI(TAG, "score %.3f", score);
+            ESP_LOGD(TAG, "score %.3f", score);
         }
         vTaskDelay(1);
     }
