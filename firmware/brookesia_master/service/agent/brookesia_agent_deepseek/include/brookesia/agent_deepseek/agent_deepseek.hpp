@@ -262,6 +262,7 @@ private:
      * result. */
     uint32_t preroll_speech_frames_ = 0;
     bool speech_started_ = false;
+    bool onset_guard_logged_ = false;
 
     /* Continuous ring of the standby microphone stream (2 s, PSRAM). The
      * local spotter fires after the wake word has already been spoken, so the

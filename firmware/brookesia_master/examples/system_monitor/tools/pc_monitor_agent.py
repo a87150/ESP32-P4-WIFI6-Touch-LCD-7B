@@ -902,6 +902,23 @@ class LocalASR:
         with self.lock:
             model = self._ensure_model()
             self.ready = True
+            # Opt-in local diagnostics: set ESP32_ASR_DEBUG_DIR to keep the
+            # last few raw board clips for checking VAD/echo problems. Off by
+            # default; nothing is saved unless the environment variable is set.
+            debug_dir = os.environ.get("ESP32_ASR_DEBUG_DIR", "").strip()
+            if debug_dir:
+                try:
+                    from datetime import datetime
+
+                    directory = Path(debug_dir)
+                    directory.mkdir(parents=True, exist_ok=True)
+                    now = datetime.now()
+                    stamp = now.strftime("%Y%m%d-%H%M%S-") + f"{now.microsecond // 1000:03d}"
+                    (directory / f"asr-{stamp}.wav").write_bytes(wav_bytes)
+                    for old in sorted(directory.glob("asr-*.wav"))[:-12]:
+                        old.unlink(missing_ok=True)
+                except Exception as exc:
+                    print(f"ASR debug save failed: {exc}", flush=True)
             # Decode with the standard library instead of PyAV. Recent PyAV
             # releases removed the ``metadata_errors`` argument used by
             # faster-whisper's file loader; the board always sends 16 kHz
@@ -1052,7 +1069,8 @@ class LocalASR:
                     hiragana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u309f")
                     kana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u30ff")
                     print(
-                        f"ASR low-confidence {detected_language} retry: ja={ja_text!r} "
+                        f"ASR low-confidence {detected_language} retry: "
+                        f"{detected_language}_text={text!r} ja={ja_text!r} "
                         f"hiragana={hiragana} kana={kana} "
                         f"score={ja_score:.2f} ({detected_language}={score:.2f})",
                         flush=True,
@@ -1216,6 +1234,9 @@ class LocalASR:
                 "作曲 李宗盛", "作曲李宗盛", "演唱 李宗盛", "演唱李宗盛",
                 "李宗盛 词曲", "李宗盛词曲", "李宗盛 作词", "李宗盛 作曲",
                 "词曲：李宗盛", "作词：李宗盛", "作曲：李宗盛",
+                # Whisper's Japanese outro hallucination on noise / music.
+                "ご視聴ありがとうございました", "ご視聴ありがとうございます",
+                "チャンネル登録お願いします", "チャンネル登録よろしくお願いします",
             )
             if (text and any(marker in text for marker in hallucination_markers)) or text.strip(
                 "，。！？!?、；;：: \t\r\n"
@@ -1237,6 +1258,28 @@ class LocalASR:
                 # mentions Miku is short ("初音未来是谁"), so only drop the
                 # long, prompt-like paragraphs.
                 print(f"ASR prompt hallucination filtered: {text!r}", flush=True)
+                text = ""
+            elif (
+                detected
+                and str(detected).lower() == "ja"
+                and score < -0.55
+                and text.strip("。．.!！?？、, \t\r\n")
+                in {
+                    "こんにちは", "こんにちはー", "こんばんは", "おはよう",
+                    "おはようございます", "ありがとうございました",
+                    "ご視聴ありがとうございました", "おやすみなさい",
+                }
+            ):
+                # A quiet/noisy clip with low-confidence Chinese detection
+                # made the Japanese retry invent a bare greeting
+                # ("こんにちは。", score -0.66). A real greeting is much more
+                # confident; do not turn background noise or a beep tail into
+                # a spoken Japanese reply.
+                print(
+                    f"ASR low-confidence Japanese greeting filtered: "
+                    f"{text!r} (score={score:.2f})",
+                    flush=True,
+                )
                 text = ""
             elif re.fullmatch(r"\s*(Hi\s+)?Miku[。.!?！？]*\s*", text, re.IGNORECASE):
                 # Keep a non-empty wake-only transcript. The board uses it to
@@ -1973,15 +2016,20 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": {"message": "empty TTS text"}})
             return
         use_miku = self.config.tts_mode in ("auto", "miku")
+        started = time.perf_counter()
         try:
             wav, used_voice = synthesize_tts(
                 text, voice or DEFAULT_TTS_VOICE, self.config.miku, use_miku
             )
         except Exception as exc:
-            print(f"TTS failed: {exc}")
+            print(f"TTS failed after {(time.perf_counter() - started) * 1000:.0f} ms: {exc}")
             self._send_json(500, {"error": {"message": f"TTS failed: {exc}"}})
             return
-        print(f"TTS [{used_voice}]: {text[:80]}")
+        print(
+            f"TTS [{used_voice}]: {text[:80]} "
+            f"({(time.perf_counter() - started) * 1000:.0f} ms, {len(wav)} bytes)",
+            flush=True,
+        )
         self._send_bytes(
             200,
             wav,
@@ -2050,11 +2098,15 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                 "User-Agent": "esp32-p4-pc-agent/1.0",
             },
         )
+        started = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=self.config.upstream_timeout) as response:
                 data = response.read()
                 status = response.status
                 response_type = response.headers.get("Content-Type", "application/json")
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if path.endswith("/chat/completions"):
+                print(f"Chat upstream: {elapsed_ms:.0f} ms, status={status}, {len(data)} bytes", flush=True)
             if path.endswith("/tools/asr"):
                 try:
                     text = json.loads(data.decode("utf-8")).get("text", "")

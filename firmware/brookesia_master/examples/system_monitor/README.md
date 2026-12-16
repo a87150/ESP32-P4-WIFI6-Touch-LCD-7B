@@ -140,15 +140,19 @@ uses the English SAPI voice. The PC agent uses local models by default:
   If a language is still misdetected, restart the agent with `--asr-language ja`
   (or `zh`) to force it. Changing this PC-side logic only needs an agent restart,
   not a board flash.
-  Quiet board audio is peak-normalized with up to 50× gain, and a Chinese
-  segment with a low average logprob is kept down to −1.35 instead of being
-  dropped. Chinese text that already contains unmistakable Mandarin function
-  words skips the Japanese retry, and a kanji-only Japanese retry also has to
-  pass an absolute confidence threshold. This prevents a correct, quiet Chinese
-  question from becoming an empty transcript and then being overwritten by a
-  garbage Japanese decode. Chinese transcripts are converted
-  Traditional→Simplified with OpenCC before the local command matcher; Japanese
-  is never converted.
+  Quiet board audio is peak-normalized down to peak 0.008 with up to 80× gain,
+  and a Chinese segment with a low average logprob is kept down to −1.35 instead
+  of being dropped. Chinese text that already contains unmistakable Mandarin
+  function words skips the Japanese retry, and a kanji-only Japanese retry also
+  has to pass an absolute confidence threshold. This prevents a correct, quiet
+  Chinese question from becoming an empty transcript and then being overwritten
+  by a garbage Japanese decode. Low-confidence bare Japanese greetings/outros
+  (“こんにちは。” at score −0.66 or “ご視聴ありがとうございました”) are rejected
+  as Whisper noise hallucinations instead of producing a spoken reply. Chinese
+  transcripts are converted Traditional→Simplified with OpenCC before the
+  local command matcher; Japanese is never converted. Set
+  `ESP32_ASR_DEBUG_DIR` to keep the latest raw board clips locally for VAD/echo
+  diagnostics; it is off by default and never uploads anything.
 - **PC-agent access**: every `POST /v1/*` request must carry
   `Authorization: Bearer local` (the board sends this automatically). Keep
   `--relay-token`/`PC_AGENT_TOKEN` at `local` unless you also change
@@ -207,8 +211,12 @@ local Miku TTS endpoint.
   quiet-but-voiced frames still count as speech and only frames below 55
   advance the silence timer. The old `100 / 80` pair discarded soft commands as
   “short VAD blip”/“No speech”. The follow-up window still ignores onsets for
-  the first 300 ms to reject the speaker tail; a wake turn only guards the 180 ms
-  cue tail so a quick command is not clipped.
+  the first 300 ms to reject the speaker tail. On a wake turn the cue is queued
+  and then the mic stays muted for a 300 ms settle window (the decoder queue
+  drains before the speaker/I2S finishes, so `is_stream_drained()` alone is not
+  enough), followed by a 220 ms onset guard. This keeps the beep echo out of
+  both VAD and the uploaded clip; previously its decay tail could pass the
+  lowered silence gate and be uploaded as a bogus turn.
 - The PC ASR normalizes quiet uploads down to peak `0.008` (up to 80× gain) and
   retries `zh`/`ja` when auto language detection lands outside `zh/ja/en`
   (quiet Chinese is often mislabelled as Korean/Nynorsk). This is needed

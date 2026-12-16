@@ -67,11 +67,18 @@ constexpr uint32_t MAX_RECORD_MS = 8000;
  * speech as started, then close the configured follow-up window after only
  * 800 ms of silence, so the user's second sentence was never recorded. Ignore
  * VAD onsets for the first 300 ms of a follow-up window. A wake-triggered
- * window starts after the 140 ms wake cue has been queued, so only guard the
- * cue tail there; a full 300 ms guard clipped the first syllable of a fast
- * reply to the beep. */
+ * window starts right after the local wake cue. wait_for_audio_playback_drained
+ * only waits for the decoder queue, not the speaker/I2S tail, so keep the mic
+ * muted for the cue duration plus hardware latency before opening the turn. */
 constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
-constexpr uint32_t WAKE_ONSET_GUARD_MS = 180;
+constexpr uint32_t WAKE_ONSET_GUARD_MS = 220;
+/* 140 ms 880 Hz cue + decoder/I2S latency + speaker tail. With this settle
+ * the beep has finished before recording starts, so its echo is never fed to
+ * VAD. The old path started recording ~40 ms after the wake event and the
+ * beep echo became a 120-180 ms "speech" blip; after the silence threshold was
+ * lowered, its 55-80 RMS decay tail could even exceed MIN_SPEECH_MS and upload
+ * the beep itself to ASR. */
+constexpr uint32_t CUE_PLAYBACK_SETTLE_MS = 300;
 /* Hard cap for a hands-free session. The configured follow-up timeout handles
  * normal silence, but room noise / a noisy ASR transcript can otherwise keep opening
  * new turns forever. After this much time without a new valid user command,
@@ -829,6 +836,15 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     const uint32_t onset_guard_ms =
         follow_up_turn_.load() ? VAD_ONSET_GUARD_MS : WAKE_ONSET_GUARD_MS;
     const bool vad_onset_guard = !speech_started_ && (record_ms_ < onset_guard_ms);
+    if (!speech_started_ && (rms >= SPEECH_RMS_THRESHOLD) && vad_onset_guard) {
+        if (!onset_guard_logged_) {
+            onset_guard_logged_ = true;
+            ESP_LOGI(
+                TAG, "Ignoring early post-wake sound during onset guard: rms=%u at %u ms",
+                static_cast<unsigned>(rms), static_cast<unsigned>(record_ms_)
+            );
+        }
+    }
     if (!speech_started_ && (rms >= SPEECH_RMS_THRESHOLD) && !vad_onset_guard) {
         const size_t frame_start = (pcm_length_ >= copy_size) ? (pcm_length_ - copy_size) : 0;
         pcm_start_ = (frame_start > PRE_ROLL_BYTES) ? (frame_start - PRE_ROLL_BYTES) : 0;
@@ -1103,6 +1119,12 @@ void Deepseek::play_wake_cue()
     const bool fed = feed_audio_decoder_data(pcm.data(), pcm.size());
     if (fed) {
         (void)wait_for_audio_playback_drained(1000);
+        /* is_stream_drained() only reports the decoder queue as empty once
+         * the chunk has been handed to HAL; the 140 ms tone still has to be
+         * played by the speaker. Keep speaking=true (so the mic frames do not
+         * enter the pre-roll ring) and wait out the actual cue + tail before
+         * opening the command turn. */
+        vTaskDelay(pdMS_TO_TICKS(CUE_PLAYBACK_SETTLE_MS));
     }
     (void)set_speaking(false);
     /* Drop the cue tail (and any echo) so it is not uploaded as part of the
@@ -1125,6 +1147,7 @@ void Deepseek::begin_recording()
     max_rms_ = 0;
     preroll_speech_frames_ = 0;
     speech_started_ = false;
+    onset_guard_logged_ = false;
     interrupt_ = false;
     playback_stop_ = false;
     first_audio_us_ = 0;
