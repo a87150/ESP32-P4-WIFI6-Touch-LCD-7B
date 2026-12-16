@@ -65,10 +65,14 @@ constexpr const char *ACTION_EDIT_FOLLOW_UP = "ai.edit.follow_up";
 constexpr const char *ACTION_TOGGLE_BACKGROUND = "ai.toggle.background";
 
 /* The AI voice app owns these preferences; keep them out of ServerConfig so
- * the System Monitor app's address edits cannot reset them. Default true
- * preserves the previous "keep listening in another app" behaviour. */
+ * the System Monitor app's address edits cannot reset them. Default false:
+ * leaving the app must stop the local KWS so room noise cannot wake it. */
 constexpr const char *NVS_NAMESPACE_AI = "ai_voice";
-constexpr const char *NVS_KEY_BACKGROUND_LISTEN = "bg_listen";
+/* v2 key intentionally changes the NVS name. The old default was enabled,
+ * so boards that never opened Settings still kept the KWS running after the
+ * user left the app and could wake on room noise. A missing v2 key means the
+ * safe production default: background listening off. */
+constexpr const char *NVS_KEY_BACKGROUND_LISTEN = "bg_listen2";
 constexpr const char *NVS_KEY_FOLLOW_UP_SECONDS = "follow_up_s";
 constexpr int DEFAULT_FOLLOW_UP_SECONDS = 6;
 constexpr int MIN_FOLLOW_UP_SECONDS = 3;
@@ -86,12 +90,12 @@ bool load_background_listening()
 {
     nvs_handle_t handle;
     if (nvs_open(NVS_NAMESPACE_AI, NVS_READONLY, &handle) != ESP_OK) {
-        return true;
+        return false;
     }
-    uint8_t value = 1;
+    uint8_t value = 0;
     const esp_err_t result = nvs_get_u8(handle, NVS_KEY_BACKGROUND_LISTEN, &value);
     nvs_close(handle);
-    return (result == ESP_OK) ? (value != 0) : true;
+    return (result == ESP_OK) ? (value != 0) : false;
 }
 
 void save_background_listening(bool enabled)
@@ -838,7 +842,8 @@ void AiVoiceApp::interrupt_conversation(system::core::AppContext &context)
     /* The on-screen stop button only cancels the current turn. Do not tear the
      * agent down here: stopping the audio encoder/decoder while the TTS
      * playback task is still feeding it can crash the device. The agent keeps
-     * running and returns to wake-word standby. */
+     * running and returns to the initial wake-word standby state, so saying
+     * "Hi Miku" works again without pressing another button. */
     if (AgentHelper::is_available()) {
         AgentHelper::call_function_async(AgentHelper::FunctionId::InterruptSpeaking);
     }
@@ -846,7 +851,7 @@ void AiVoiceApp::interrupt_conversation(system::core::AppContext &context)
     listening_ = false;
     thinking_ = false;
     thinking_since_ms_ = 0;
-    set_status_text(context, "已停止");
+    set_status_text(context, "待唤醒（Hi Miku）");
 }
 
 void AiVoiceApp::open_settings(system::core::AppContext &context)

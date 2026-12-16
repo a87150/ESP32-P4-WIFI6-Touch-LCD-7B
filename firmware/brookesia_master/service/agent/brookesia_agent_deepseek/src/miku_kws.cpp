@@ -53,6 +53,15 @@ constexpr int kDetectHits = 2;
  * window as a wake; the first ASR turn still verifies the wake word before a
  * reply, so a rare false positive only costs one short upload. */
 constexpr float kStrongHitThreshold = 0.90f;
+/* The live board can score a normal, clearly audible "Hi Miku" around
+ * 0.52-0.65 while the same model scores 0.9+ for a close/loud speaker. A
+ * single medium window with plenty of speech energy is still a much stronger
+ * signal than the 0.1-0.3 scores produced by ordinary Chinese/Japanese room
+ * speech, so accept it as a wake. The ASR turn still verifies the wake word
+ * before replying; a rare false positive only costs one short upload. */
+constexpr float kMediumHitThreshold = 0.52f;
+constexpr int kMediumHitMinFrames = 35;
+constexpr float kMediumHitMinRms = 180.0f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -60,12 +69,12 @@ constexpr uint32_t kRefractoryMs = 2000;
  * while the false wake windows observed at runtime were mostly below 60.
  * Reject those windows before the expensive mel/CNN pass and record a miss so
  * a stale high score cannot combine with a silent window. */
-constexpr float kMinWindowRms = 75.0f;
+constexpr float kMinWindowRms = 65.0f;
 /* A single loud click can also score near 1.0 while containing almost no
  * speech. Require at least 80 ms of speech-like energy in the 1 s window
  * before running the model. A real "Hi Miku" has several hundred ms. */
 constexpr float kMinSpeechFrameRms = 65.0f;
-constexpr int kMinSpeechFrames = 8;
+constexpr int kMinSpeechFrames = 6;
 /* Two hits in the last four 250 ms windows. A slower or quieter "Hi Miku"
  * may peak in only one window; four windows give it a second chance without
  * accepting a single isolated noise spike. */
@@ -525,14 +534,18 @@ void MikuKws::task_loop()
          * working while rejecting a loud click/noise that the CNN scores near
          * 1.0. */
         const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 10);
-        if ((hits >= kDetectHits) || strong_hit) {
+        const bool medium_hit = (score >= kMediumHitThreshold) &&
+                                (speech_frames >= kMediumHitMinFrames) &&
+                                (window_rms >= kMediumHitMinRms);
+        if ((hits >= kDetectHits) || strong_hit || medium_hit) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {
                 state_->last_detect_tick = now;
                 state_->history = 0;
                 detected_.store(true);
                 ESP_LOGI(
-                    TAG, "Hi Miku detected (score %.3f, hits=%d%s)", score, hits, strong_hit ? ", strong" : ""
+                    TAG, "Hi Miku detected (score %.3f, hits=%d%s%s)", score, hits,
+                    strong_hit ? ", strong" : "", medium_hit ? ", medium" : ""
                 );
             } else {
                 state_->history = 0;

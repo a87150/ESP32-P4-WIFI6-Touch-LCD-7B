@@ -78,6 +78,36 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Whisper large-v3 occasionally writes Mandarin with Traditional characters
+# ("今天幾號?"). The board's local command matcher and the product UI expect
+# Simplified Chinese, so normalize the Chinese transcript before it leaves the
+# PC agent. Japanese is deliberately excluded: converting kanji there would
+# damage the Japanese reply. OpenCC is preferred; the fallback covers the
+# common voice-assistant characters when the optional package is absent.
+try:
+    from opencc import OpenCC
+
+    _T2S = OpenCC("t2s")
+except Exception:
+    _T2S = None
+
+_T2S_FALLBACK = str.maketrans(
+    "幾號點現在時間這什麼請幫嗎說聽開關聲樂視頻應電話網頁氣溫暫設還來過給對為與從會後發學體變個們會能預報瀏覽檔資夾該樣沒問題裡為",
+    "几号点现在时间这什么请帮吗说听开关声乐视频应电话网页气温暂设还来过给对为与从会后发学体变个们会能预报浏览档资夹该样没问题里为",
+)
+
+
+def to_simplified_chinese(text: str) -> str:
+    """Convert a Mandarin transcript/reply to Simplified Chinese."""
+    if not text:
+        return text
+    if _T2S is not None:
+        try:
+            return _T2S.convert(text)
+        except Exception:
+            pass
+    return text.translate(_T2S_FALLBACK)
+
 try:
     import psutil
 except ImportError:  # pragma: no cover - friendly hint for end users
@@ -889,7 +919,11 @@ class LocalASR:
             # silent false wake is not amplified into noise.
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if peak > 1e-4:
-                gain = min(0.8 / peak, 20.0)
+                # The board's AFE can deliver normal speech at peak 0.02-0.04
+                # when the user is a little farther away. The old 20x cap
+                # topped out around 0.5 and Whisper then misdetected Chinese
+                # as Korean/Japanese or returned an empty transcript.
+                gain = min(0.9 / peak, 50.0)
                 audio = np.clip(audio * gain, -1.0, 1.0)
                 print(
                     f"ASR normalize: peak={peak:.4f} gain={gain:.1f}",
@@ -938,7 +972,12 @@ class LocalASR:
                     # those segments here is what keeps a TTS tail or room
                     # noise from becoming a fake "command" that ends the
                     # follow-up session.
-                    if no_speech > 0.6 or logprob < -1.0:
+                    # Quiet board audio can produce a correct Chinese sentence
+                    # with avg_logprob just below -1.0. Dropping it used to leave
+                    # an empty transcript and then let a garbage Japanese retry
+                    # win, so keep segments down to -1.35 and let the command
+                    # filters/VAD decide. True noise still has no_speech > 0.8.
+                    if no_speech > 0.8 or logprob < -1.35:
                         print(
                             f"ASR segment dropped: no_speech={no_speech:.2f} "
                             f"logprob={logprob:.2f} text={segment.text!r}",
@@ -951,6 +990,7 @@ class LocalASR:
                 avg_logprob = sum(logprobs) / len(logprobs) if logprobs else -2.0
                 return text, info, avg_logprob
 
+            detected = language
             text, info, score = decode(language, prompt)
             if language is None:
                 detected = getattr(info, "language", None)
@@ -971,12 +1011,29 @@ class LocalASR:
                 # decoded as Japanese almost always has a clearly worse score,
                 # so keep the original unless the Japanese decode is credible.
                 detected_language = detected.lower() if detected else ""
-                retry_ja = (
-                    detected_language == "en"
-                    and (probability is None or probability < 0.55)
-                ) or (
-                    detected_language == "zh"
-                    and (probability is None or probability < 0.80)
+                # A quiet Chinese command can be decoded as Traditional
+                # Chinese with a low logprob. If the Chinese text already has
+                # unmistakable Mandarin function words, do not let a noisy
+                # Japanese retry overwrite it. Japanese kanji-only time
+                # questions (for example "現在幾點?") do not contain these
+                # words, so they can still take the Japanese retry path.
+                zh_prefer_hints = (
+                    "甚麼", "什么", "是甚麼", "是什么", "時間", "时间",
+                    "今天", "幾號", "几号", "嗎", "吗", "呢", "請問", "请问",
+                    "幫我", "帮我", "是", "的",
+                )
+                prefer_zh = detected_language == "zh" and any(
+                    hint in text for hint in zh_prefer_hints
+                )
+                retry_ja = not prefer_zh and (
+                    (
+                        detected_language == "en"
+                        and (probability is None or probability < 0.55)
+                    )
+                    or (
+                        detected_language == "zh"
+                        and (probability is None or probability < 0.78)
+                    )
                 )
                 if retry_ja:
                     ja_text, _, ja_score = decode("ja", prompt)
@@ -988,19 +1045,65 @@ class LocalASR:
                         f"score={ja_score:.2f} ({detected_language}={score:.2f})",
                         flush=True,
                     )
+                    # A short Japanese phrase can be written with kanji only
+                    # (for example "今何時?"), so requiring kana rejects a
+                    # correct Japanese retry and leaves the Chinese decode
+                    # "現在幾點?" in place. When the automatic Chinese decision
+                    # is already uncertain, accept the Japanese decode if it is
+                    # clearly more confident; Mandarin decoded as Japanese is
+                    # normally scored worse, so this does not flip ordinary
+                    # Chinese commands.
                     if detected_language == "zh":
+                        # A kanji-only Japanese decode must be both clearly
+                        # better than Chinese and credible on its own. The old
+                        # relative-only rule accepted a garbage "-0.48" decode
+                        # when the Chinese side was "-2.00", turning a quiet
+                        # Chinese question into a Japanese reply.
                         accept_ja = (
-                            (hiragana >= 1 and ja_score >= score - 0.25)
-                            or (kana >= 2 and ja_score >= score - 0.10)
+                            (
+                                hiragana >= 1
+                                and ja_score >= score - 0.25
+                                and ja_score >= -0.85
+                            )
+                            or (
+                                kana >= 2
+                                and ja_score >= score - 0.10
+                                and ja_score >= -0.80
+                            )
+                            or (
+                                kana == 0
+                                and ja_score >= score + 0.25
+                                and ja_score >= -0.45
+                            )
                         )
                     else:
-                        accept_ja = hiragana >= 1 or (
-                            kana >= 2 and ja_score >= score + 0.1
+                        accept_ja = (
+                            (hiragana >= 1 and ja_score >= -0.85)
+                            or (
+                                kana >= 2
+                                and ja_score >= score + 0.1
+                                and ja_score >= -0.80
+                            )
+                            or (
+                                ja_score >= score + 0.10
+                                and ja_score >= -0.45
+                            )
                         )
                     if accept_ja:
                         text = ja_text
                         detected = "ja"
                         score = ja_score
+                # Short Japanese "何時" is occasionally decoded as the
+                # homophone-ish "いつ" (for example "今何時？" -> "今いつ。").
+                # In a voice assistant that changes a time question into a
+                # different question and sends it to the cloud. Restore the
+                # domain word only in the "今いつ" pattern; standalone "いつ"
+                # remains untouched.
+                if detected and detected.lower() == "ja":
+                    fixed = text.replace("今いつ", "今何時").replace("いまいつ", "今何時")
+                    if fixed != text:
+                        print(f"ASR Japanese time normalization: {text!r} -> {fixed!r}", flush=True)
+                        text = fixed
                 # A short Chinese/Japanese clip is sometimes mislabelled as
                 # Korean/Nynorsk (or another language). The board only speaks
                 # Chinese/Japanese/English; those detections are almost always
@@ -1082,6 +1185,14 @@ class LocalASR:
                 if text.startswith(variant):
                     text = "Hi Miku" + text[len(variant):]
                     break
+            if detected and str(detected).lower() == "zh":
+                simplified = to_simplified_chinese(text)
+                if simplified != text:
+                    print(
+                        f"ASR Chinese script normalization: {text!r} -> {simplified!r}",
+                        flush=True,
+                    )
+                    text = simplified
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             print(f"ASR local: {elapsed_ms:.0f} ms, text={text!r}", flush=True)
             return text
@@ -1485,8 +1596,16 @@ def synthesize_tts(
 ) -> tuple[bytes, str]:
     """Use Miku when its model is warm; otherwise use SAPI as a safe fallback."""
     tts_language = detect_tts_language(text)
+    # The Miku fine-tune is a Chinese model with a Japanese frontend. English
+    # text made the Japanese frontend/BERT path take 8+ seconds before any
+    # audio was ready; Zira is a native local voice and returns in a few
+    # hundred milliseconds. Keep Miku for Chinese and Japanese so the voice
+    # does not change between turns; use the installed English SAPI voice for
+    # English only.
+    miku_supports_text = tts_language != "en"
     if (
         use_miku
+        and miku_supports_text
         and miku is not None
         and miku.available()
         and miku.ready

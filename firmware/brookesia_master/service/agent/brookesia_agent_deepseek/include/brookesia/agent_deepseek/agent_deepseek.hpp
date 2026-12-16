@@ -180,6 +180,7 @@ private:
     bool validate_info(DeepseekInfo &info);
     bool ensure_worker();
     void begin_recording();
+    void play_wake_cue();
     void seed_preroll();
     void finalize_recording();
     void process_utterance();

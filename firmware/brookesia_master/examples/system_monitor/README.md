@@ -61,11 +61,15 @@ changes (backups in `firmware/backups/`). Factory restore: flash
 
 ## C6 coprocessor update (Wi-Fi / BLE)
 
-The factory C6 works with this firmware and normally reports version `0.0.0`;
-the host log `Version mismatch: Host [2.12.0] > Co-proc [0.0.0]` is harmless
-until a C6 update is actually needed. The factory C6 does **not** implement the
-2.12.x SDIO OTA RPC, so it cannot be updated over ESP-Hosted. Update it over
-the H4 UART header instead:
+The factory C6 reports version `0.0.0`; the host logs
+`Version mismatch: Host [2.12.0] > Co-proc [0.0.0]`. This is **not** harmless.
+`esp_wifi_sta_get_ap_info()` uses an RPC response layout that the old C6 does
+not populate, so the host can dereference a bogus pointer immediately after
+Wi-Fi link-up and panic/reboot the P4. The Wi-Fi HAL therefore no longer polls
+that RPC; link/IP state comes from local events, and the status bar shows the
+full Wi-Fi glyph because RSSI is unknown. Update the C6 to restore RSSI. The
+factory C6 does **not** implement the 2.12.x SDIO OTA RPC, so it cannot be
+updated over ESP-Hosted. Update it over the H4 UART header instead:
 
 - H4 is `SH1.0 4P`: pin 1 `C6_IO9`, pin 2 `GND`, pin 3 `C6_U0RXD`,
   pin 4 `C6_U0TXD`.
@@ -119,8 +123,9 @@ command window is opened; its length is the follow-up wait configured in the
 AI app's Settings (default 6 s, adjustable 3–30 s), and silence ends it quietly.
 Audio is uploaded only for an active turn. Chinese and Japanese are detected
 automatically: Whisper transcribes the utterance and DeepSeek replies in the
-same language; Miku TTS speaks the reply, with a Japanese SAPI voice as fallback.
-The PC agent uses local models by default:
+same language. Miku TTS speaks both Chinese and Japanese so the voice stays
+consistent; the Japanese SAPI voice is only a failure fallback, and English
+uses the English SAPI voice. The PC agent uses local models by default:
 
 - **ASR**: `faster-whisper large-v3` on CUDA. The model lives at
   `%LOCALAPPDATA%\esp32-p4-ai\faster-whisper-large-v3`; override it with
@@ -135,6 +140,15 @@ The PC agent uses local models by default:
   If a language is still misdetected, restart the agent with `--asr-language ja`
   (or `zh`) to force it. Changing this PC-side logic only needs an agent restart,
   not a board flash.
+  Quiet board audio is peak-normalized with up to 50× gain, and a Chinese
+  segment with a low average logprob is kept down to −1.35 instead of being
+  dropped. Chinese text that already contains unmistakable Mandarin function
+  words skips the Japanese retry, and a kanji-only Japanese retry also has to
+  pass an absolute confidence threshold. This prevents a correct, quiet Chinese
+  question from becoming an empty transcript and then being overwritten by a
+  garbage Japanese decode. Chinese transcripts are converted
+  Traditional→Simplified with OpenCC before the local command matcher; Japanese
+  is never converted.
 - **PC-agent access**: every `POST /v1/*` request must carry
   `Authorization: Bearer local` (the board sends this automatically). Keep
   `--relay-token`/`PC_AGENT_TOKEN` at `local` unless you also change
@@ -160,9 +174,11 @@ The PC agent uses local models by default:
   cannot recover headroom that is missing from the WAV itself.
 - **Switching apps**: when the AI Voice app opens another app, it first pauses
   itself. The paused app appears in the Shell's top status bar; tap its icon to
-  resume it. With “background listening” off, pausing also sleeps the
-  conversation; with it on, the local wake-word spotter deliberately keeps
-  running so “Hi Miku” still works from another app.
+  resume it. Background listening is **off by default** (NVS key `bg_listen2`;
+  the old `bg_listen` value is intentionally ignored so existing boards migrate
+  to the safe default). With it off, pausing also sleeps the conversation and
+  the local KWS stops. Turn it on in Settings to keep “Hi Miku” working from
+  another app.
 
 The Miku engine and base models are open source, but the fine-tuned voice
 weights and reference clip are local voice-model assets and are **not**
@@ -182,6 +198,18 @@ local Miku TTS endpoint.
 - The local KWS is the wake gate. A full `Hi Miku` phrase is accepted directly;
   a short turn without the phrase needs both sufficient KWS confidence and a
   plausible speech length, which rejects most background-media false wakes.
+  The normal wake threshold is `0.52`; the single-window medium-hit path also
+  requires at least 35 speech frames and RMS ≥ 180, and KWS input is suppressed
+  for 1 s after a turn/TTS tail to avoid echo re-wakes. A 140 ms 880 Hz local cue
+  plays immediately on `WakeStart`, before the recording/ASR round-trip, so the
+  user does not repeat “Hi Miku” while waiting for the PC.
+- **Stop** interrupts speech/current turn and returns the app to
+  `待唤醒（Hi Miku）`; it does not tear down the app, so the local KWS stays
+  active and the next “Hi Miku” works without pressing `开始`.
+- The Wi-Fi status poll intentionally leaves `signal_dbm` unset while the C6 is
+  on the old RPC (`0.0.0`). Do not restore `esp_wifi_sta_get_ap_info()` in
+  `hal/brookesia_hal_adaptor/src/wifi/backend.cpp` until the C6 is updated; the
+  old response can contain a bogus `out_list` pointer and panic the P4.
 - The follow-up wait is stored in NVS (`ai_voice` / `follow_up_s`) and passed to
   the agent as `follow_up_timeout_ms` (3–30 s, default 6 s). A wake phrase heard
   during a follow-up is acknowledged with “我在” and reopens listening.

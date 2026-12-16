@@ -456,6 +456,10 @@ bool Client::chat(const std::string &user_text, std::string &reply, std::string 
         }
         cJSON_AddStringToObject(request, "tool_choice", "auto");
         cJSON_AddBoolToObject(request, "stream", false);
+        /* Voice replies should stay short: a long answer costs extra chat
+         * time and several seconds of TTS playback. Keep room for a tool-call
+         * JSON object, but cap the final reply. */
+        cJSON_AddNumberToObject(request, "max_tokens", 256);
 
         char *body = cJSON_PrintUnformatted(request);
         cJSON_Delete(request);

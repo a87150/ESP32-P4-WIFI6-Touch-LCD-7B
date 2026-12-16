@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <expected>
 #include <initializer_list>
 #include <string>
@@ -52,12 +54,12 @@ constexpr uint32_t SILENCE_RMS_THRESHOLD = 80;
 /* A natural pause after "Hi Miku" is often 1 s or more. 800 ms closed the
  * first utterance before the command arrived, so the ASR only saw the wake
  * word and the command was spoken while the board was busy uploading. */
-constexpr uint32_t SILENCE_MS = 1500;
+constexpr uint32_t SILENCE_MS = 850;
 /* 300 ms rejects one-frame noise blips and TTS tails without cutting off a
  * short command ("几点"). The old 200 ms threshold let a single noise blip
  * become an ASR upload. */
 constexpr uint32_t MIN_SPEECH_MS = 300;
-constexpr uint32_t MAX_RECORD_MS = 12000;
+constexpr uint32_t MAX_RECORD_MS = 8000;
 /* The speaker tail / codec pop when the follow-up microphone opens can be
  * louder than SPEECH_RMS_THRESHOLD for one 20 ms frame.  That used to mark
  * speech as started, then close the configured follow-up window after only
@@ -75,23 +77,23 @@ constexpr uint64_t SESSION_IDLE_TIMEOUT_US = 60ULL * 1000ULL * 1000ULL;
 constexpr uint64_t ENCODER_STALL_TIMEOUT_US = 1500ULL * 1000ULL;
 /* Do not let the spotter fire on the speaker tail or room echo immediately
  * after a reply. */
-constexpr uint64_t KWS_SUPPRESS_AFTER_TURN_US = 1200ULL * 1000ULL;
+constexpr uint64_t KWS_SUPPRESS_AFTER_TURN_US = 1000ULL * 1000ULL;
 constexpr size_t MIN_PCM_BYTES = 16000 * 2 / 4; // 250 ms
 constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 /* Two seconds of standby audio kept in PSRAM. The KWS fires after the wake
  * word, so this covers the wake word plus the beginning of the command. */
 constexpr size_t PREROLL_RING_BYTES = 2 * 16000 * 2;
-constexpr uint32_t PREROLL_MS = 2000;
+constexpr uint32_t PREROLL_MS = 800;
 /* After a local wake, give the speaker a moment to start the command before
  * the normal 1.5 s silence timeout can close the turn. Without this grace the
  * pre-roll's wake word alone ended the turn while the user was drawing
  * breath. */
-constexpr uint32_t WAKE_COMMAND_GRACE_MS = 1200;
+constexpr uint32_t WAKE_COMMAND_GRACE_MS = 400;
 /* The custom model measured 0.977 TPR / 0.019 FPR at 0.8. The live stream
  * often produces 0.75-0.84 for a real "Hi Miku" when the speaker is a little
  * farther away, so keep the local threshold permissive. The local spotter is
  * the authoritative gate; a rare false wake only costs one short ASR turn. */
-constexpr float KWS_WAKE_THRESHOLD = 0.75f;
+constexpr float KWS_WAKE_THRESHOLD = 0.52f;
 
 /* TLS handshake + cJSON + TTS playback share this stack. */
 constexpr size_t WORKER_STACK = 24 * 1024;
@@ -100,7 +102,7 @@ constexpr UBaseType_t WORKER_PRIORITY = 5;
  * queue is drained explicitly in play_tts_pipelined(); this only covers the
  * last codec/I2S buffer. 600 ms also keeps the follow-up window from
  * recording the speaker's own tail as a "command". */
-constexpr uint32_t TTS_TAIL_MS = 600;
+constexpr uint32_t TTS_TAIL_MS = 350;
 
 /* A Wi-Fi blip can make esp-tls fail before the request reaches the PC. The
  * command audio is still in pcm_buffer_, so wait for the link to come back
@@ -108,6 +110,31 @@ constexpr uint32_t TTS_TAIL_MS = 600;
  * the delay is acceptable; the session idle timeout still bounds it. */
 constexpr int NETWORK_RETRY_COUNT = 10;
 constexpr uint32_t NETWORK_RETRY_DELAY_MS = 2000;
+
+std::vector<uint8_t> make_wake_cue_pcm()
+{
+    constexpr int sample_rate = 16000;
+    constexpr int duration_ms = 140;
+    constexpr double frequency = 880.0;
+    constexpr double amplitude = 0.28;
+    constexpr double pi = 3.14159265358979323846;
+    const size_t sample_count = static_cast<size_t>(sample_rate) * duration_ms / 1000;
+    const size_t fade_samples = static_cast<size_t>(sample_rate) * 12 / 1000;
+    std::vector<int16_t> samples(sample_count);
+    for (size_t i = 0; i < sample_count; i++) {
+        double envelope = 1.0;
+        if (i < fade_samples) {
+            envelope = static_cast<double>(i) / static_cast<double>(fade_samples);
+        } else if (i + fade_samples >= sample_count) {
+            envelope = static_cast<double>(sample_count - i) / static_cast<double>(fade_samples);
+        }
+        const double value = std::sin(2.0 * pi * frequency * static_cast<double>(i) / sample_rate);
+        samples[i] = static_cast<int16_t>(value * amplitude * envelope * 32767.0);
+    }
+    std::vector<uint8_t> pcm(samples.size() * sizeof(int16_t));
+    std::memcpy(pcm.data(), samples.data(), pcm.size());
+    return pcm;
+}
 
 uint32_t frame_rms(const uint8_t *data, size_t size)
 {
@@ -1004,6 +1031,7 @@ void Deepseek::worker_loop()
                 follow_up_turn_ = false;
                 follow_up_from_command_ = false;
                 last_user_activity_us_ = esp_timer_get_time();
+                play_wake_cue();
                 begin_recording();
             }
             break;
@@ -1037,6 +1065,40 @@ void Deepseek::worker_loop()
             break;
         }
     }
+}
+
+void Deepseek::play_wake_cue()
+{
+    if (!running_.load() || interrupt_.load()) {
+        return;
+    }
+    /* The local spotter already confirmed the wake word. Give immediate
+     * audible feedback instead of waiting for the ASR round trip, which can
+     * take several seconds and made users repeat "Hi Miku" into the command
+     * window. The cue is generated locally, so it does not depend on Wi-Fi or
+     * the PC TTS service. */
+    reset_interrupted_speaking();
+    (void)set_listening(false);
+    const auto pcm = make_wake_cue_pcm();
+    if (pcm.empty()) {
+        return;
+    }
+    if (!set_speaking(true)) {
+        return;
+    }
+    const bool fed = feed_audio_decoder_data(pcm.data(), pcm.size());
+    if (fed) {
+        (void)wait_for_audio_playback_drained(1000);
+    }
+    (void)set_speaking(false);
+    /* Drop the cue tail (and any echo) so it is not uploaded as part of the
+     * command. Frames arriving after this point seed the command pre-roll. */
+    {
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        preroll_write_pos_ = 0;
+        preroll_total_ = 0;
+    }
+    ESP_LOGD(TAG, "Wake cue played (fed=%d)", fed ? 1 : 0);
 }
 
 void Deepseek::begin_recording()
@@ -1231,6 +1293,110 @@ void Deepseek::end_conversation(const std::string &tts_text)
 bool Deepseek::handle_local_command(const std::string &text)
 {
     const auto lower = to_lower_ascii(text);
+
+    /* Time/date questions are the most common short commands. Answer them
+     * locally so a one-line question does not wait for a cloud chat round
+     * trip. The SAPI/GSV voice is still used, but the chat and tool-call
+     * latency disappear. */
+    const bool japanese_date = contains_any(
+                                   text, {"日付", "何日", "今日は何日", "今日何日", "何曜日", "今日は何曜日"}
+                               );
+    const bool japanese_time = contains_any(
+                                   text, {"今何時", "何時", "時間", "今の時間"}
+                               );
+    const bool chinese_date = contains_any(
+                                  text, {"日期", "几号", "今天几号", "星期几", "今天星期几", "几月几号"}
+                              );
+    const bool chinese_time = contains_any(
+                                  text, {"几点", "现在几点", "时间", "现在时间"}
+                              );
+    const bool english_date = contains_any(
+                                  lower, {"what date", "today's date", "what day", "date is it"}
+                              );
+    const bool english_time = contains_any(
+                                  lower, {"what time", "current time", "time is it"}
+                              );
+    const bool japanese_intent = japanese_date || japanese_time;
+    const bool chinese_intent = chinese_date || chinese_time;
+    const bool english_intent = english_date || english_time;
+    if (japanese_intent || chinese_intent || english_intent) {
+        const std::time_t now = std::time(nullptr);
+        std::tm local = {};
+        if ((now != static_cast<std::time_t>(-1)) && (localtime_r(&now, &local) != nullptr)) {
+            static const char *const zh_week[] = {"日", "一", "二", "三", "四", "五", "六"};
+            static const char *const ja_week[] = {"日", "月", "火", "水", "木", "金", "土"};
+            static const char *const en_week[] = {
+                "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+            };
+            static const char *const en_month[] = {
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"
+            };
+            const int wday = (local.tm_wday >= 0 && local.tm_wday < 7) ? local.tm_wday : 0;
+            const int mon = (local.tm_mon >= 0 && local.tm_mon < 12) ? local.tm_mon : 0;
+            char reply[192];
+            const bool want_date = japanese_date || chinese_date || english_date;
+            const bool want_time = japanese_time || chinese_time || english_time;
+            const bool full_answer = want_date && want_time;
+            if (japanese_intent) {
+                if (full_answer) {
+                    std::snprintf(
+                        reply, sizeof(reply), "今は%d月%d日%s曜日の%d時%d分だよ。",
+                        local.tm_mon + 1, local.tm_mday, ja_week[wday], local.tm_hour, local.tm_min
+                    );
+                } else if (want_date) {
+                    std::snprintf(
+                        reply, sizeof(reply), "今日は%d月%d日%s曜日だよ。",
+                        local.tm_mon + 1, local.tm_mday, ja_week[wday]
+                    );
+                } else {
+                    std::snprintf(
+                        reply, sizeof(reply), "今は%d時%d分だよ。",
+                        local.tm_hour, local.tm_min
+                    );
+                }
+            } else if (english_intent) {
+                if (full_answer) {
+                    std::snprintf(
+                        reply, sizeof(reply), "It's %s, %s %d, %d:%02d.",
+                        en_week[wday], en_month[mon], local.tm_mday, local.tm_hour, local.tm_min
+                    );
+                } else if (want_date) {
+                    std::snprintf(
+                        reply, sizeof(reply), "It's %s, %s %d.",
+                        en_week[wday], en_month[mon], local.tm_mday
+                    );
+                } else {
+                    std::snprintf(
+                        reply, sizeof(reply), "It's %d:%02d.",
+                        local.tm_hour, local.tm_min
+                    );
+                }
+            } else {
+                if (full_answer) {
+                    std::snprintf(
+                        reply, sizeof(reply), "现在是%d月%d日星期%s%d点%d分。",
+                        local.tm_mon + 1, local.tm_mday, zh_week[wday], local.tm_hour, local.tm_min
+                    );
+                } else if (want_date) {
+                    std::snprintf(
+                        reply, sizeof(reply), "今天是%d月%d日星期%s。",
+                        local.tm_mon + 1, local.tm_mday, zh_week[wday]
+                    );
+                } else {
+                    std::snprintf(
+                        reply, sizeof(reply), "现在是%d点%d分。",
+                        local.tm_hour, local.tm_min
+                    );
+                }
+            }
+            ESP_LOGI(TAG, "Local time command '%s' -> %s", text.c_str(), reply);
+            (void)set_agent_speaking_text(reply);
+            play_tts(reply);
+            return true;
+        }
+    }
+
     const bool volume_intent = contains_any(
                                    lower,
                                    {"音量", "声音", "大声", "小声", "大点声", "小点声", "响一点", "轻一点",
@@ -1435,7 +1601,12 @@ void Deepseek::process_utterance()
         const bool strong_wake = has_strong_wake_word(text);
         const float wake_score = last_wake_score_.load(std::memory_order_relaxed);
         const bool short_turn = (speech_ms_ <= 3500) && (utf8_length(text) <= 24);
-        if (!strong_wake && !(short_turn && (wake_score >= 0.85f))) {
+        /* The local spotter is the authoritative wake gate. The immediate
+         * cue means the command usually starts after the wake word, so the
+         * transcript does not contain "Hi Miku"; requiring the old 0.85 score
+         * would reject every real command from a normal-distance speaker.
+         * Still reject long media transcripts and empty/noisy turns. */
+        if (!strong_wake && !(short_turn && (wake_score >= KWS_WAKE_THRESHOLD))) {
             ESP_LOGW(
                 TAG,
                 "Ignoring likely false wake (wake=%d score=%d/1000 speech=%u ms len=%u)",
@@ -1473,8 +1644,8 @@ void Deepseek::process_utterance()
         if (follow_up_turn_.load()) {
             if (has_strong_wake_word(raw_text)) {
                 ESP_LOGI(TAG, "Wake word in follow-up; acknowledging and listening");
-                (void)set_agent_speaking_text("我在");
-                play_tts("我在");
+                (void)set_agent_speaking_text("我在听");
+                play_wake_cue();
                 if (interrupt_.load()) {
                     end_conversation("");
                     return;
@@ -1495,9 +1666,9 @@ void Deepseek::process_utterance()
          * Answer with a short acknowledgement so the wake is audible, then
          * keep the microphone open once for the actual command. If this next
          * window is empty, the follow-up branch above ends the turn. */
-        ESP_LOGI(TAG, "Only the wake word was recognized; acknowledging and listening");
-        (void)set_agent_speaking_text("我在");
-        play_tts("我在");
+        ESP_LOGI(TAG, "Only the wake word was recognized; listening for the command");
+        (void)set_agent_speaking_text("我在听");
+        play_wake_cue();
         if (interrupt_.load()) {
             end_conversation("");
             return;

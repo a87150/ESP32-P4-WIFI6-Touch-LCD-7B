@@ -609,10 +609,16 @@ network::NetworkStatus WifiEspBackend::get_network_status() const
         status.reachability = network::Reachability::Unknown;
     }
 
-    wifi_ap_record_t ap_info = {};
-    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-        status.signal_dbm = ap_info.rssi;
-    }
+    /* Do not call esp_wifi_sta_get_ap_info() from this poll. The C6
+     * co-processor currently reports hosted RPC version 0.0.0 while the P4
+     * host expects 2.12.0. For this command the old slave leaves
+     * resp->u.wifi_scan_ap_list.out_list as a bogus pointer, and
+     * rpc_wifi_sta_get_ap_info() dereferences it in memcpy(). Because the
+     * shell polls this status every second, that race panicked the board
+     * immediately after Wi-Fi link-up and looked like the assistant randomly
+     * stopped responding. Link/IP state is tracked locally; leave RSSI
+     * unknown (the shell draws the full Wi-Fi glyph) until the C6 firmware is
+     * updated. Re-enable this once the co-processor reports 2.12.0 or newer. */
 
     if (connected_since_ms_ > 0) {
         auto now_ms = static_cast<uint64_t>(esp_timer_get_time() / 1000);
@@ -1643,20 +1649,11 @@ bool WifiEspBackend::on_wifi_event(uint8_t event, uint8_t reason)
         station_ip_ready_ = false;
         connected_since_ms_ = static_cast<uint64_t>(esp_timer_get_time() / 1000);
         {
-            wifi_ap_record_t ap_record = {};
-            if (esp_wifi_sta_get_ap_info(&ap_record) == ESP_OK) {
-                char bssid[18] = {};
-                snprintf(
-                    bssid, sizeof(bssid), "%02x:%02x:%02x:%02x:%02x:%02x", ap_record.bssid[0],
-                    ap_record.bssid[1], ap_record.bssid[2], ap_record.bssid[3], ap_record.bssid[4],
-                    ap_record.bssid[5]
-                );
-                BROOKESIA_LOGI(
-                    "Wi-Fi link up: ssid(%1%), bssid(%2%), channel(%3%), rssi(%4% dBm)",
-                    reinterpret_cast<const char *>(ap_record.ssid), bssid,
-                    static_cast<int>(ap_record.primary), static_cast<int>(ap_record.rssi)
-                );
-            }
+            /* Use the locally cached target instead of the hosted AP-info RPC.
+             * See the note in get_network_status(): the old C6 firmware can
+             * return a bad pointer here and panic the P4. */
+            const auto &target = get_target_connect_ap_info();
+            BROOKESIA_LOGI("Wi-Fi link up: ssid(%1%)", target.ssid);
         }
         // Report "connected" as soon as the link is up instead of waiting for DHCP.
         // Waiting for `IP_EVENT_STA_GOT_IP` meant that any AP whose DHCP server was
@@ -1670,15 +1667,6 @@ bool WifiEspBackend::on_wifi_event(uint8_t event, uint8_t reason)
         station_link_up_ = false;
         station_ip_ready_ = false;
         connected_since_ms_ = 0;
-        {
-            wifi_ap_record_t ap_record = {};
-            if (esp_wifi_sta_get_ap_info(&ap_record) == ESP_OK) {
-                BROOKESIA_LOGW(
-                    "Last AP before disconnect: channel(%1%), rssi(%2% dBm)",
-                    static_cast<int>(ap_record.primary), static_cast<int>(ap_record.rssi)
-                );
-            }
-        }
         // Reason codes follow `wifi_err_reason_t` (esp_wifi_types.h). Logging
         // them is essential: an auth timeout (15/204) points at wrong Wi-Fi
         // credentials, while NO_AP_FOUND (201) usually means the AP is on a
