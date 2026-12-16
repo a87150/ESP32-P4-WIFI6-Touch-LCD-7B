@@ -203,6 +203,16 @@ local Miku TTS endpoint.
   for 1 s after a turn/TTS tail to avoid echo re-wakes. A 140 ms 880 Hz local cue
   plays immediately on `WakeStart`, before the recording/ASR round-trip, so the
   user does not repeat “Hi Miku” while waiting for the PC.
+- Capture VAD uses a `72 / 55` RMS onset/hysteresis pair: once speech starts,
+  quiet-but-voiced frames still count as speech and only frames below 55
+  advance the silence timer. The old `100 / 80` pair discarded soft commands as
+  “short VAD blip”/“No speech”. The follow-up window still ignores onsets for
+  the first 300 ms to reject the speaker tail; a wake turn only guards the 180 ms
+  cue tail so a quick command is not clipped.
+- The PC ASR normalizes quiet uploads down to peak `0.008` (up to 80× gain) and
+  retries `zh`/`ja` when auto language detection lands outside `zh/ja/en`
+  (quiet Chinese is often mislabelled as Korean/Nynorsk). This is needed
+  because the AFE can deliver a valid command at peak 0.018–0.03.
 - **Stop** interrupts speech/current turn and returns the app to
   `待唤醒（Hi Miku）`; it does not tear down the app, so the local KWS stays
   active and the next “Hi Miku” works without pressing `开始`.

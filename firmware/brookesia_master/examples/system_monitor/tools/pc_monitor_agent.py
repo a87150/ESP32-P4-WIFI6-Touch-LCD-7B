@@ -920,19 +920,24 @@ class LocalASR:
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if peak > 1e-4:
                 # The board's AFE can deliver normal speech at peak 0.02-0.04
-                # when the user is a little farther away. The old 20x cap
-                # topped out around 0.5 and Whisper then misdetected Chinese
-                # as Korean/Japanese or returned an empty transcript.
-                gain = min(0.9 / peak, 50.0)
+                # and soft speech down to ~0.015 when the user is a little
+                # farther away. The old 20x cap topped out around 0.5 and
+                # Whisper then misdetected Chinese as Korean/Japanese or
+                # returned an empty transcript. Boost up to 80x (near the
+                # target peak) before the floor check; otherwise a real soft
+                # command at 0.0178 is thrown away as "silence".
+                gain = min(0.9 / peak, 80.0)
                 audio = np.clip(audio * gain, -1.0, 1.0)
                 print(
                     f"ASR normalize: peak={peak:.4f} gain={gain:.1f}",
                     flush=True,
                 )
-            # A nearly silent false wake should not reach Whisper at all: the
-            # old path spent ~10 s decoding noise and then retrying a second
-            # language, while the user waited and the session timed out.
-            if peak < 0.02:
+            # A nearly silent false wake should not reach Whisper at all. The
+            # old 0.02 floor rejected real soft commands seen at 0.0178; the
+            # KWS already passed and produced a speech-sized buffer, so only
+            # true near-silence is skipped here. Anything noise-like that gets
+            # through is rejected by the segment/hallucination filters below.
+            if peak < 0.008:
                 print(f"ASR skipped: peak={peak:.4f} below speech floor", flush=True)
                 return ""
             # ``auto`` lets Whisper choose between Chinese and Japanese per
@@ -1104,16 +1109,69 @@ class LocalASR:
                     if fixed != text:
                         print(f"ASR Japanese time normalization: {text!r} -> {fixed!r}", flush=True)
                         text = fixed
-                # A short Chinese/Japanese clip is sometimes mislabelled as
-                # Korean/Nynorsk (or another language). The board only speaks
-                # Chinese/Japanese/English; those detections are almost always
-                # noise. Do not spend another full decode on them.
-                if detected and detected.lower() not in ("zh", "ja", "en"):
+                # A short/quiet Chinese or Japanese clip is sometimes
+                # mislabelled by language detection as Korean/Nynorsk (for
+                # example ko at 0.48). The initial wrong-language decode then
+                # produces no segments at all, even though the command is in
+                # the clip. Retry in zh first, then ja when Chinese is not a
+                # credible fit. Keep the Japanese-biased comparison for the
+                # ambiguous case so a Chinese command is not replaced by a
+                # lower-confidence Japanese translation, while real Japanese
+                # audio can still win when its forced decode is clearly better.
+                if not detected_language or detected_language not in ("zh", "ja", "en"):
                     print(
-                        f"ASR language {detected} outside zh/ja/en; treating as no speech",
+                        f"ASR language {detected or 'unknown'} outside zh/ja/en; retrying zh/ja",
                         flush=True,
                     )
-                    text = ""
+                    zh_text, _, zh_score = decode("zh", prompt)
+                    zh_has_han = any("\u4e00" <= ch <= "\u9fff" for ch in zh_text)
+                    zh_has_kana = any("\u3040" <= ch <= "\u30ff" for ch in zh_text)
+                    zh_ok = (
+                        bool(zh_text)
+                        and zh_has_han
+                        and not zh_has_kana
+                        and zh_score >= -1.05
+                    )
+                    print(
+                        f"ASR outside-set retry zh: {zh_text!r} "
+                        f"score={zh_score:.2f} usable={zh_ok}",
+                        flush=True,
+                    )
+                    chosen = False
+                    if zh_ok and zh_score >= -0.75:
+                        text = zh_text
+                        detected = "zh"
+                        score = zh_score
+                        chosen = True
+                    else:
+                        ja_text, _, ja_score = decode("ja", prompt)
+                        kana = sum(1 for ch in ja_text if "\u3040" <= ch <= "\u30ff")
+                        ja_ok = (
+                            bool(ja_text)
+                            and ja_score >= -1.05
+                            and (kana >= 1 or ja_score >= -0.5)
+                        )
+                        print(
+                            f"ASR outside-set retry ja: {ja_text!r} kana={kana} "
+                            f"score={ja_score:.2f} usable={ja_ok}",
+                            flush=True,
+                        )
+                        if ja_ok and (not zh_ok or ja_score >= zh_score + 0.15):
+                            text = ja_text
+                            detected = "ja"
+                            score = ja_score
+                            chosen = True
+                        elif zh_ok:
+                            text = zh_text
+                            detected = "zh"
+                            score = zh_score
+                            chosen = True
+                    if not chosen:
+                        print(
+                            f"ASR language {detected} outside zh/ja/en; treating as no speech",
+                            flush=True,
+                        )
+                        text = ""
             # Whisper is known to invent video-outro phrases when the input is
             # mostly silence, noise, or music. The board already VAD-gates, but
             # a mis-triggered wake can still produce a few seconds of room

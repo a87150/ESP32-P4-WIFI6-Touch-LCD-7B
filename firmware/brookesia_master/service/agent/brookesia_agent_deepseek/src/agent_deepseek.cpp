@@ -46,11 +46,13 @@ constexpr const char *TAG = "DeepSeek";
 constexpr size_t RECORD_MAX_BYTES = 12 * 16000 * 2;
 /* The AFE output on this board is much quieter than the raw microphone:
  * a normal "Hi Miku" can peak around RMS 100-150 while the KWS still scores
- * it above 0.9. The old 300/200 VAD gate rejected those turns as "No speech"
- * immediately after a successful wake. Keep the speech gate below the KWS
- * working range and the silence gate above the room floor (~40-50). */
-constexpr uint32_t SPEECH_RMS_THRESHOLD = 100;
-constexpr uint32_t SILENCE_RMS_THRESHOLD = 80;
+ * it above 0.9, and a soft command can sit around RMS 60-100. The old
+ * 300/200 VAD gate rejected those turns as "No speech" immediately after a
+ * successful wake, and a 100/80 gate still refused soft commands. Keep the
+ * onset below the quiet-speech range and leave hysteresis above the room
+ * floor (~40-50) so the silence timer closes an utterance reliably. */
+constexpr uint32_t SPEECH_RMS_THRESHOLD = 72;
+constexpr uint32_t SILENCE_RMS_THRESHOLD = 55;
 /* A natural pause after "Hi Miku" is often 1 s or more. 800 ms closed the
  * first utterance before the command arrived, so the ASR only saw the wake
  * word and the command was spoken while the board was busy uploading. */
@@ -64,8 +66,12 @@ constexpr uint32_t MAX_RECORD_MS = 8000;
  * louder than SPEECH_RMS_THRESHOLD for one 20 ms frame.  That used to mark
  * speech as started, then close the configured follow-up window after only
  * 800 ms of silence, so the user's second sentence was never recorded. Ignore
- * VAD onsets for the first 300 ms of a fresh (non-pre-roll) window. */
+ * VAD onsets for the first 300 ms of a follow-up window. A wake-triggered
+ * window starts after the 140 ms wake cue has been queued, so only guard the
+ * cue tail there; a full 300 ms guard clipped the first syllable of a fast
+ * reply to the beep. */
 constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
+constexpr uint32_t WAKE_ONSET_GUARD_MS = 180;
 /* Hard cap for a hands-free session. The configured follow-up timeout handles
  * normal silence, but room noise / a noisy ASR transcript can otherwise keep opening
  * new turns forever. After this much time without a new valid user command,
@@ -818,31 +824,39 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     if (rms > max_rms_) {
         max_rms_ = rms;
     }
-    const bool vad_onset_guard = !speech_started_ && (record_ms_ < VAD_ONSET_GUARD_MS);
-    if ((rms >= SPEECH_RMS_THRESHOLD) && !vad_onset_guard) {
-        if (!speech_started_) {
-            const size_t frame_start = (pcm_length_ >= copy_size) ? (pcm_length_ - copy_size) : 0;
-            pcm_start_ = (frame_start > PRE_ROLL_BYTES) ? (frame_start - PRE_ROLL_BYTES) : 0;
-            /* Do not refresh last_user_activity_us_ on every VAD onset: short
-             * room/TTS blips were resetting the 60 s session idle timer, so a
-             * command-origin follow-up reopened the microphone forever. The
-             * timestamp is refreshed after a non-empty transcript and when a
-             * wake starts; genuinely abandoned sessions then time out. */
-            if (!is_listening()) {
-                (void)set_listening(true);
-            }
-            ESP_LOGI(TAG, "Speech detected: rms=%u", static_cast<unsigned>(rms));
+    const bool wake_grace = local_kws_turn_.load() && !follow_up_turn_.load() &&
+                            (record_ms_ < (PREROLL_MS + WAKE_COMMAND_GRACE_MS));
+    const uint32_t onset_guard_ms =
+        follow_up_turn_.load() ? VAD_ONSET_GUARD_MS : WAKE_ONSET_GUARD_MS;
+    const bool vad_onset_guard = !speech_started_ && (record_ms_ < onset_guard_ms);
+    if (!speech_started_ && (rms >= SPEECH_RMS_THRESHOLD) && !vad_onset_guard) {
+        const size_t frame_start = (pcm_length_ >= copy_size) ? (pcm_length_ - copy_size) : 0;
+        pcm_start_ = (frame_start > PRE_ROLL_BYTES) ? (frame_start - PRE_ROLL_BYTES) : 0;
+        /* Do not refresh last_user_activity_us_ on every VAD onset: short
+         * room/TTS blips were resetting the 60 s session idle timer, so a
+         * command-origin follow-up reopened the microphone forever. The
+         * timestamp is refreshed after a non-empty transcript and when a
+         * wake starts; genuinely abandoned sessions then time out. */
+        if (!is_listening()) {
+            (void)set_listening(true);
         }
+        ESP_LOGI(TAG, "Speech detected: rms=%u", static_cast<unsigned>(rms));
         speech_started_ = true;
         speech_ms_ += frame_ms;
         silence_ms_ = 0;
-    } else if (speech_started_ && (rms < SILENCE_RMS_THRESHOLD)) {
+    } else if (speech_started_ && (rms >= SILENCE_RMS_THRESHOLD)) {
+        /* Count quiet-but-voiced frames as speech once the onset was detected.
+         * Previously frames between SILENCE_RMS_THRESHOLD and
+         * SPEECH_RMS_THRESHOLD updated neither timer, so a soft command could
+         * be discarded as a "short VAD blip" after the buffer had been filled
+         * for well over a second. */
+        speech_ms_ += frame_ms;
+        silence_ms_ = 0;
+    } else if (speech_started_) {
         /* The pre-roll already contains the wake word, so the silence timer
          * would otherwise start immediately after the wake detection. Hold it
          * off for a short grace period so a natural pause before the command
          * does not upload "Hi Miku" alone. */
-        const bool wake_grace = local_kws_turn_.load() && !follow_up_turn_.load() &&
-                                (record_ms_ < (PREROLL_MS + WAKE_COMMAND_GRACE_MS));
         if (!wake_grace) {
             silence_ms_ += frame_ms;
         }
