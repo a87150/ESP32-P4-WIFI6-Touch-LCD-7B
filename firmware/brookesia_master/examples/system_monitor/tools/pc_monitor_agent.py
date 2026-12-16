@@ -172,6 +172,11 @@ DEFAULT_JA_TTS_VOICE = "Microsoft Haruka Desktop"
 DEFAULT_EN_TTS_VOICE = "Microsoft Zira Desktop"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_TTS_CHARS = 500
+# The monitor polls nvidia-smi/PowerShell every few seconds. If the agent was
+# started detached (no inherited console), every console-subsystem child would
+# otherwise allocate a brand-new visible console window and flash on the
+# desktop. CREATE_NO_WINDOW keeps those probes attached to a hidden console.
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def default_asr_model() -> str:
@@ -415,6 +420,7 @@ class WmiThermalReader:
                 timeout=self.TIMEOUT_S,
                 text=True,
                 errors="replace",
+                creationflags=_NO_WINDOW,
             )
         except subprocess.TimeoutExpired:
             self._warn(f"timeout after {self.TIMEOUT_S:.0f}s")
@@ -477,6 +483,7 @@ def read_gpu() -> tuple[float, float, float]:
             stderr=subprocess.DEVNULL,
             timeout=2,
             text=True,
+            creationflags=_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return -1.0, 0.0, 0.0
@@ -499,6 +506,7 @@ def read_gpu_temp() -> float | None:
             stderr=subprocess.DEVNULL,
             timeout=2,
             text=True,
+            creationflags=_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -775,7 +783,6 @@ try {
         script_path = os.path.join(temp_dir, "tts.ps1")
         Path(text_path).write_text(text, encoding="utf-8")
         Path(script_path).write_text(script, encoding="utf-8")
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             result = subprocess.run(
                 [
@@ -798,7 +805,7 @@ try {
                 encoding="utf-8",
                 errors="replace",
                 timeout=30,
-                creationflags=creationflags,
+                creationflags=_NO_WINDOW,
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError("Windows SAPI TTS timed out") from exc
