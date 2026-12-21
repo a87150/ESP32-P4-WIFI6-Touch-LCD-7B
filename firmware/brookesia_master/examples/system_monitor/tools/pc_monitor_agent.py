@@ -829,6 +829,36 @@ try {
         return wav
 
 
+# Whisper's forced-English wake decode is deterministic but still unstable on
+# accented / quiet "Miku": the same real clip can come back as "Hi, Meekle.",
+# "Hi, Miko.", "Hi Amigo", "Hi Miguel", etc. The local KWS has already found a
+# strong acoustic wake, so only rewrite the *phonetic* second word here; do not
+# use an initial prompt (that would let noise echo a fake "Hi Miku").
+_WAKE_NEAR_RE = re.compile(r"\b(?:hi|hey|hai|high|hei)[,\s]+([A-Za-z]+)", re.IGNORECASE)
+_WAKE_MIKU_SKELETONS = frozenset({"mk", "mkl", "mg", "mgl", "nk", "nkl"})
+
+
+def _wake_miku_near_miss(word: str) -> bool:
+    letters = re.sub(r"[^a-z]", "", word.lower())
+    if len(letters) < 3:
+        return False
+    letters = letters.translate(str.maketrans({"c": "k", "q": "k"}))
+    skeleton = []
+    for ch in letters:
+        if ch in "aeiouy":
+            continue
+        if not skeleton or skeleton[-1] != ch:
+            skeleton.append(ch)
+    return "".join(skeleton) in _WAKE_MIKU_SKELETONS
+
+
+def _normalize_wake_near_misses(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return "Hi Miku" if _wake_miku_near_miss(match.group(1)) else match.group(0)
+
+    return _WAKE_NEAR_RE.sub(replace, text)
+
+
 class LocalASR:
     """Optional faster-whisper backend. Falls back to the DeepSeek ASR proxy."""
 
@@ -840,6 +870,7 @@ class LocalASR:
         self.model = None
         self.ready = False
         self.lock = threading.Lock()
+        self.prewarm_event: threading.Event | None = None
         self._import_error: str | None = None
         self._checked = False
         self._warned = False
@@ -896,7 +927,12 @@ class LocalASR:
                 raise
         return self.model
 
-    def transcribe(self, wav_bytes: bytes) -> str:
+    def transcribe(self, wav_bytes: bytes, wake_mode: bool = False) -> str:
+        # Do not run CTranslate2 CUDA decoding concurrently with the Miku TTS
+        # model's first warmup on Windows; simultaneous CUDA initialization can
+        # abort the Python process. Once prewarm finishes this is a no-op.
+        if self.prewarm_event is not None:
+            self.prewarm_event.wait(timeout=60.0)
         # One device sends one utterance at a time. Serializing also protects
         # the model while the preload thread is still loading it.
         with self.lock:
@@ -975,7 +1011,7 @@ class LocalASR:
             # back as complete hallucinated greetings ("おはようございます、
             # 初音ミクです…" / "大家好，我是初音未来…") whenever the board sent
             # a noisy or near-silent clip.
-            prompt = "Hi Miku。"
+            prompt = None if wake_mode else "Hi Miku。"
             started = time.perf_counter()
 
             def decode(language_code, initial_prompt):
@@ -990,6 +1026,7 @@ class LocalASR:
                     beam_size=1,
                     temperature=0.0,
                     condition_on_previous_text=False,
+                    without_timestamps=True,
                     initial_prompt=initial_prompt,
                 )
                 parts = []
@@ -1020,8 +1057,15 @@ class LocalASR:
                 return text, info, avg_logprob
 
             detected = language
-            text, info, score = decode(language, prompt)
-            if language is None:
+            if wake_mode and language is None:
+                # The wake phrase is English ("Hi Miku"). For auto mode,
+                # decoding it as English avoids the Japanese phonetic output
+                # ("Hi Amigo" / "はい、Miku") that the language detector
+                # sometimes picks for a short accented phrase.
+                text, info, score = decode("en", None)
+            else:
+                text, info, score = decode(language, prompt)
+            if language is None and not wake_mode:
                 detected = getattr(info, "language", None)
                 probability = getattr(info, "language_probability", None)
                 if detected:
@@ -1197,6 +1241,20 @@ class LocalASR:
                             flush=True,
                         )
                         text = ""
+            # Whisper without the wake prompt sometimes hears the user's
+            # "Hi Miku" as "Hi Amigo", "Hi Meekle", "Hi Miko", "Hi Miguel",
+            # etc. Normalize all close phonetic forms of the second word; the
+            # local KWS already proved there is a wake-sized acoustic event.
+            # No prompt is used, so silence/noise cannot echo a fake wake.
+            if wake_mode and text:
+                before = text
+                text = _normalize_wake_near_misses(text)
+                if text != before:
+                    print(
+                        f"ASR wake near-miss normalized: {before!r} -> {text!r}",
+                        flush=True,
+                    )
+
             # Whisper is known to invent video-outro phrases when the input is
             # mostly silence, noise, or music. The board already VAD-gates, but
             # a mis-triggered wake can still produce a few seconds of room
@@ -1302,7 +1360,7 @@ class LocalASR:
                     )
                     text = simplified
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            print(f"ASR local: {elapsed_ms:.0f} ms, text={text!r}", flush=True)
+            print(f"ASR local: {elapsed_ms:.0f} ms, wake_mode={wake_mode}, text={text!r}", flush=True)
             return text
 
     def describe(self) -> str:
@@ -1476,6 +1534,7 @@ class MikuTTS:
         self.last_voice: str | None = None
         self._last_use = 0.0
         self._keepalive_stop = threading.Event()
+        self.prewarm_done = threading.Event()
 
     def available(self) -> bool:
         if not self.enabled:
@@ -1493,6 +1552,7 @@ class MikuTTS:
 
     def preload_async(self) -> None:
         if not self.available():
+            self.prewarm_done.set()
             if self._import_error:
                 print(f"Miku TTS unavailable: {self._import_error}")
             return
@@ -1502,9 +1562,19 @@ class MikuTTS:
         try:
             with self.lock:
                 engine = self._ensure_engine()
-                # Warm up the fine-tuned weights and the Chinese reference so
-                # the first real reply does not pay the 8-10 s setup cost.
-                self._infer_locked(engine, "你好，我是初音未来。", check_duration=False)
+                # Warm up every supported frontend so the first real reply in
+                # any language stays on the Miku voice and does not pay the
+                # lazy G2P/BERT load cost (English used to take ~8 s on the
+                # first request and fall back to Windows SAPI).
+                self._infer_locked(
+                    engine, "你好，我是初音未来。", check_duration=False, language="zh"
+                )
+                self._infer_locked(
+                    engine, "こんにちは、初音ミクです。", check_duration=False, language="ja"
+                )
+                self._infer_locked(
+                    engine, "Hello, I am Hatsune Miku.", check_duration=False, language="en"
+                )
             self.ready = True
             print(f"Miku TTS ready: {self.ref_audio} (device={self.device})")
             threading.Thread(
@@ -1515,6 +1585,8 @@ class MikuTTS:
         except Exception as exc:
             self._load_error = str(exc)
             print(f"Miku TTS preload failed: {exc}")
+        finally:
+            self.prewarm_done.set()
 
     def _keepalive(self) -> None:
         """Keep the CUDA context and GPT-SoVITS weights warm.
@@ -1623,6 +1695,17 @@ class MikuTTS:
             raise ValueError(
                 f"Miku output is implausibly long ({duration:.2f}s for {spoken_chars} chars)"
             )
+        if check_duration and language == "en":
+            # English is a cross-lingual path on this fine-tune and can
+            # occasionally sample a long rambling take (e.g. 16 s for one
+            # short sentence). Reject it and let synthesize() resample rather
+            # than playing minutes of gibberish to the board.
+            max_english_seconds = max(1.6, 1.2 + 0.14 * spoken_chars)
+            if duration > max_english_seconds:
+                raise ValueError(
+                    f"Miku English output is implausibly long "
+                    f"({duration:.2f}s for {spoken_chars} chars)"
+                )
         return audio, sample_rate
 
     def synthesize(self, text: str) -> bytes:
@@ -1704,16 +1787,11 @@ def synthesize_tts(
 ) -> tuple[bytes, str]:
     """Use Miku when its model is warm; otherwise use SAPI as a safe fallback."""
     tts_language = detect_tts_language(text)
-    # The Miku fine-tune is a Chinese model with a Japanese frontend. English
-    # text made the Japanese frontend/BERT path take 8+ seconds before any
-    # audio was ready; Zira is a native local voice and returns in a few
-    # hundred milliseconds. Keep Miku for Chinese and Japanese so the voice
-    # does not change between turns; use the installed English SAPI voice for
-    # English only.
-    miku_supports_text = tts_language != "en"
+    # The Miku fine-tune is a Chinese model with Chinese, Japanese and
+    # English frontends. Keep all three on the Miku voice instead of swapping
+    # English to a Windows SAPI voice.
     if (
         use_miku
-        and miku_supports_text
         and miku is not None
         and miku.available()
         and miku.ready
@@ -2051,7 +2129,10 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                 wav = extract_wav(body)
                 if wav is None:
                     raise RuntimeError("no RIFF/WAVE data in the ASR request")
-                text = local.transcribe(wav)
+                wake_mode = (
+                    self.headers.get("X-ASR-Mode") or ""
+                ).strip().lower() == "wake"
+                text = local.transcribe(wav, wake_mode=wake_mode)
                 print(f"ASR [local]: {text}")
                 self._send_json(200, {"text": text})
                 return
@@ -2444,6 +2525,8 @@ def main() -> None:
     config = AgentConfig(args, api_key, local_asr, miku_tts)
     sampler = Sampler(args)
     if args.asr in ("auto", "local"):
+        if args.tts in ("auto", "miku"):
+            local_asr.prewarm_event = miku_tts.prewarm_done
         local_asr.preload_async()
     if args.tts in ("auto", "miku"):
         miku_tts.preload_async()

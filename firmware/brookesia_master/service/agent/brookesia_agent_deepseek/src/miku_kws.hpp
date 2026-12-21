@@ -66,6 +66,23 @@ public:
         return last_score_.load(std::memory_order_relaxed);
     }
 
+    /** @brief True when the last detection is confident enough for immediate
+     *         local feedback (no silent PC ASR pre-check). */
+    bool last_immediate() const
+    {
+        return last_immediate_.load(std::memory_order_relaxed);
+    }
+
+    /** @brief End timestamp (esp_timer microseconds) of the 1 s window that
+     *         produced the current detection. The CNN pass takes long enough
+     *         that the live pre-roll ring has rotated past the wake word by the
+     *         time the agent polls us; the agent uses this timestamp to align
+     *         its pre-roll verification slice with the analysed window. */
+    uint64_t detection_window_end_us() const
+    {
+        return detection_window_end_us_.load(std::memory_order_relaxed);
+    }
+
     /** @brief Runtime threshold; raised while TTS is playing to avoid echo
      *         false triggers during barge-in. */
     void set_threshold(float threshold)
@@ -87,6 +104,8 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> detected_{false};
     std::atomic<float> last_score_{0.0f};
+    std::atomic<bool> last_immediate_{false};
+    std::atomic<uint64_t> detection_window_end_us_{0};
     std::atomic<float> threshold_{0.70f};
     std::atomic<uint32_t> reset_seq_{0};
     std::mutex mutex_;

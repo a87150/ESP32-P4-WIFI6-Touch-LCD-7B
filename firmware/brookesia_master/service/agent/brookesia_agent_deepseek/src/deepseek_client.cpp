@@ -45,7 +45,9 @@ constexpr const char *SYSTEM_PROMPT =
     "场景提示：日常在录音室反复练习新曲，休息时抱大葱造型抱枕发呆；"
     "演出前紧张会小声哼音阶，上台瞬间切换元气模式；私下喜欢看网友二创，看到有趣梗会偷偷笑出声。"
     "当用户问你是谁、你叫什么名字时，必须回答你是初音未来，不要自称其他名字。"
-    "请保持以上性格和说话风格，但这是语音对话：回答要简短、自然、口语化，尽量控制在两句话以内；"
+    "请保持以上性格和说话风格，但这是语音对话：回答要简短、自然、口语化，"
+    "通常只说一句完整的话，尽量控制在20个字以内，最多两句话；只有用户明确要求详细说明时才多说。"
+    "不要用单独成句的语气词（如只回答“诶？”），直接说完整的句子；"
     "不要逐条复述设定，不要使用 Markdown、列表、代码块或表情符号。"
     "用户说中文就用中文回答，用户说日语就用日语回答；不要翻译成另一种语言。"
     "用户说中文时必须使用简体中文，不要使用繁体字；即使用户的语音转写里出现繁体字，也一律用简体中文回答。"
@@ -125,7 +127,7 @@ esp_err_t http_event_handler(esp_http_client_event_t *evt)
 bool http_post(
     const std::string &url, const std::string &api_key, const std::string &content_type,
     const void *body, size_t body_size, std::string &response, std::string &error,
-    int timeout_ms = HTTP_TIMEOUT_MS
+    int timeout_ms = HTTP_TIMEOUT_MS, const std::string &request_mode = {}
 )
 {
     response.clear();
@@ -151,6 +153,9 @@ bool http_post(
     const std::string auth = "Bearer " + api_key;
     esp_http_client_set_header(client, "Authorization", auth.c_str());
     esp_http_client_set_header(client, "Content-Type", content_type.c_str());
+    if (!request_mode.empty()) {
+        esp_http_client_set_header(client, "X-ASR-Mode", request_mode.c_str());
+    }
     esp_http_client_set_post_field(client, static_cast<const char *>(body), static_cast<int>(body_size));
 
     const esp_err_t err = esp_http_client_perform(client);
@@ -273,7 +278,8 @@ void Client::clear_history()
     history_.clear();
 }
 
-bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, std::string &error)
+bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, std::string &error,
+                        bool wake_mode)
 {
     text.clear();
     if ((pcm == nullptr) || (pcm_size == 0)) {
@@ -306,9 +312,10 @@ bool Client::transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, 
     memcpy(wav + wav_size, suffix.data(), suffix.size());
 
     std::string response;
+    const std::string wake_header = wake_mode ? "wake" : "";
     const bool ok = http_post(
                         asr_url(), api_key_, "multipart/form-data; boundary=" + boundary,
-                        body, body_size, response, error, 10000
+                        body, body_size, response, error, 10000, wake_header
                     );
     heap_caps_free(body);
     if (!ok) {

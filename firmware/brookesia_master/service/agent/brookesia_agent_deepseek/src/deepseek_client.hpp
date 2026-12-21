@@ -25,7 +25,8 @@ public:
     /**
      * @brief Transcribe 16 kHz mono 16-bit PCM with the DeepSeek ASR endpoint.
      */
-    bool transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, std::string &error);
+    bool transcribe(const uint8_t *pcm, size_t pcm_size, std::string &text, std::string &error,
+                    bool wake_mode = false);
 
     /**
      * @brief Send one user turn to the chat model and execute device tools.

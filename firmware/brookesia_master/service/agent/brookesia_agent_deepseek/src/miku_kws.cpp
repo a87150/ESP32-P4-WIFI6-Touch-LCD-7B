@@ -12,6 +12,7 @@
 #include "esp_dsp.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "miku_kws_model.hpp"
 
@@ -52,16 +53,23 @@ constexpr int kDetectHits = 2;
  * mostly silence, so the two-hit rule never fires. Accept one very strong
  * window as a wake; the first ASR turn still verifies the wake word before a
  * reply, so a rare false positive only costs one short upload. */
-constexpr float kStrongHitThreshold = 0.90f;
+constexpr float kStrongHitThreshold = 0.85f;
 /* The live board can score a normal, clearly audible "Hi Miku" around
- * 0.52-0.65 while the same model scores 0.9+ for a close/loud speaker. A
- * single medium window with plenty of speech energy is still a much stronger
- * signal than the 0.1-0.3 scores produced by ordinary Chinese/Japanese room
- * speech, so accept it as a wake. The ASR turn still verifies the wake word
- * before replying; a rare false positive only costs one short upload. */
-constexpr float kMediumHitThreshold = 0.52f;
-constexpr int kMediumHitMinFrames = 35;
-constexpr float kMediumHitMinRms = 180.0f;
+ * 0.49-0.80 while the same model scores 0.9+ only for a close/loud speaker.
+ * Keep a lower candidate gate so soft real wakes still get a silent ASR check,
+ * but do not let a short spike or a low-score window open a turn: every
+ * candidate needs at least 240 ms of speech-like energy and reasonable level. */
+constexpr float kMediumHitThreshold = 0.48f;
+constexpr int kMediumHitMinFrames = 12;
+constexpr float kMediumHitMinRms = 70.0f;
+/* Mainstream immediate-feedback gate: a candidate with a confident score AND
+ * a substantial speech duration can play the local "はい" cue and start
+ * listening without waiting for PC ASR.  Short/ambiguous candidates (including
+ * the old 0.99 click false positives that had only 14-16 speech frames) stay on
+ * the silent ASR-verification path instead of making a sound. */
+constexpr float kImmediateHitThreshold = 0.55f;
+constexpr int kImmediateHitMinFrames = 18;
+constexpr float kImmediateHitMinRms = 75.0f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -220,6 +228,7 @@ bool MikuKws::start()
 
     detected_.store(false);
     last_score_.store(0.0f);
+    last_immediate_.store(false);
     running_.store(true);
     BaseType_t created = xTaskCreate(task_entry, "miku_kws", 12 * 1024, this, 3, &task_);
     if (created != pdPASS) {
@@ -305,6 +314,8 @@ void MikuKws::reset()
     }
     detected_.store(false);
     last_score_.store(0.0f);
+    last_immediate_.store(false);
+    detection_window_end_us_.store(0);
 }
 
 bool MikuKws::take_detection()
@@ -365,6 +376,11 @@ void MikuKws::task_loop()
             }
             continue;
         }
+        /* The copy above ended with the newest sample at about this time.
+         * Record it for this analysis window; if the CNN accepts a wake word
+         * after its slow forward pass, the agent uses this timestamp to grab
+         * the matching pre-roll audio instead of whatever is newest then. */
+        const uint64_t window_end_us = esp_timer_get_time();
         /* During TTS the capture stream may pause. Re-scoring the same ring
          * buffer produced a "Hi Miku" detection every refractory period and
          * starved the idle task; only infer when new samples arrived. */
@@ -533,25 +549,35 @@ void MikuKws::task_loop()
          * substantial speech-like section. This keeps a clean short wake
          * working while rejecting a loud click/noise that the CNN scores near
          * 1.0. */
-        const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 10);
+        const bool strong_hit = (score >= kStrongHitThreshold) && (speech_frames >= 12);
         const bool medium_hit = (score >= kMediumHitThreshold) &&
                                 (speech_frames >= kMediumHitMinFrames) &&
                                 (window_rms >= kMediumHitMinRms);
-        if ((hits >= kDetectHits) || strong_hit || medium_hit) {
+        const bool history_hit = (hits >= kDetectHits) &&
+                                 (score >= kMediumHitThreshold) &&
+                                 (speech_frames >= kMediumHitMinFrames) &&
+                                 (window_rms >= kMediumHitMinRms);
+        const bool accepted = history_hit || strong_hit || medium_hit;
+        const bool immediate = (score >= kImmediateHitThreshold) &&
+                               (speech_frames >= kImmediateHitMinFrames) &&
+                               (window_rms >= kImmediateHitMinRms);
+        if (accepted) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {
                 state_->last_detect_tick = now;
                 state_->history = 0;
+                detection_window_end_us_.store(window_end_us, std::memory_order_relaxed);
+                last_immediate_.store(immediate, std::memory_order_relaxed);
                 detected_.store(true);
                 ESP_LOGI(
-                    TAG, "Hi Miku detected (score %.3f, hits=%d%s%s)", score, hits,
+                    TAG, "Hi Miku detected (score %.3f, hits=%d, frames=%d, rms=%.0f%s%s%s)",
+                    score, hits, speech_frames, window_rms,
+                    immediate ? ", immediate" : ", verify",
                     strong_hit ? ", strong" : "", medium_hit ? ", medium" : ""
                 );
             } else {
                 state_->history = 0;
             }
-        } else if (score > 0.55f) {
-            ESP_LOGD(TAG, "score %.3f", score);
         }
         if ((++log_counter % 5) == 0) {
             ESP_LOGD(TAG, "score %.3f", score);

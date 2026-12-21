@@ -36,6 +36,7 @@
 #include "brookesia/service_manager/service/manager.hpp"
 #include "deepseek_client.hpp"
 #include "miku_kws.hpp"
+#include "miku_wake_cue.hpp"
 
 namespace esp_brookesia::agent {
 namespace {
@@ -56,7 +57,7 @@ constexpr uint32_t SILENCE_RMS_THRESHOLD = 55;
 /* A natural pause after "Hi Miku" is often 1 s or more. 800 ms closed the
  * first utterance before the command arrived, so the ASR only saw the wake
  * word and the command was spoken while the board was busy uploading. */
-constexpr uint32_t SILENCE_MS = 850;
+constexpr uint32_t SILENCE_MS = 700;
 /* 300 ms rejects one-frame noise blips and TTS tails without cutting off a
  * short command ("几点"). The old 200 ms threshold let a single noise blip
  * become an ASR upload. */
@@ -72,13 +73,13 @@ constexpr uint32_t MAX_RECORD_MS = 8000;
  * muted for the cue duration plus hardware latency before opening the turn. */
 constexpr uint32_t VAD_ONSET_GUARD_MS = 300;
 constexpr uint32_t WAKE_ONSET_GUARD_MS = 220;
-/* 140 ms 880 Hz cue + decoder/I2S latency + speaker tail. With this settle
- * the beep has finished before recording starts, so its echo is never fed to
- * VAD. The old path started recording ~40 ms after the wake event and the
- * beep echo became a 120-180 ms "speech" blip; after the silence threshold was
- * lowered, its 55-80 RMS decay tail could even exceed MIN_SPEECH_MS and upload
- * the beep itself to ASR. */
-constexpr uint32_t CUE_PLAYBACK_SETTLE_MS = 300;
+/* The local Miku cue ("はい", 360 ms) plus decoder/I2S latency and speaker
+ * tail. With this settle the voice cue has finished before recording starts,
+ * so its echo is never fed to VAD. The old path started recording ~40 ms
+ * after the wake event and the cue echo became a 120-180 ms "speech" blip;
+ * after the silence threshold was lowered, its 55-80 RMS decay tail could
+ * even exceed MIN_SPEECH_MS and upload the cue itself to ASR. */
+constexpr uint32_t CUE_PLAYBACK_SETTLE_MS = 560;
 /* Hard cap for a hands-free session. The configured follow-up timeout handles
  * normal silence, but room noise / a noisy ASR transcript can otherwise keep opening
  * new turns forever. After this much time without a new valid user command,
@@ -93,20 +94,27 @@ constexpr uint64_t ENCODER_STALL_TIMEOUT_US = 1500ULL * 1000ULL;
 constexpr uint64_t KWS_SUPPRESS_AFTER_TURN_US = 1000ULL * 1000ULL;
 constexpr size_t MIN_PCM_BYTES = 16000 * 2 / 4; // 250 ms
 constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
-/* Two seconds of standby audio kept in PSRAM. The KWS fires after the wake
- * word, so this covers the wake word plus the beginning of the command. */
-constexpr size_t PREROLL_RING_BYTES = 2 * 16000 * 2;
-constexpr uint32_t PREROLL_MS = 800;
+/* Four seconds of standby audio kept in PSRAM. The KWS fires after its
+ * window was copied and the CNN pass has run, so by the time the agent sees
+ * the detection the newest 1.2 s may no longer include the wake word. The
+ * extra history lets seed_preroll() recover the analysed wake window plus
+ * everything spoken while inference was running. */
+constexpr size_t PREROLL_RING_BYTES = 4 * 16000 * 2;
+/* Include the last 1.2 s before the cue (the wake word and a little context)
+ * in the command upload so the PC ASR can verify that "Hi Miku" was actually
+ * spoken. Without this, Chinese speech that happens to score around 0.9 on
+ * the local spotter (for example "没事了") opened a turn and the assistant
+ * answered a random transcript. */
+constexpr uint32_t PREROLL_MS = 1200;
 /* After a local wake, give the speaker a moment to start the command before
- * the normal 1.5 s silence timeout can close the turn. Without this grace the
- * pre-roll's wake word alone ended the turn while the user was drawing
- * breath. */
-constexpr uint32_t WAKE_COMMAND_GRACE_MS = 400;
+ * the normal silence timeout can close the turn. The pre-roll already marks
+ * speech as started, so this grace runs on top of the seeded wake word. */
+constexpr uint32_t WAKE_COMMAND_GRACE_MS = 900;
 /* The custom model measured 0.977 TPR / 0.019 FPR at 0.8. The live stream
  * often produces 0.75-0.84 for a real "Hi Miku" when the speaker is a little
  * farther away, so keep the local threshold permissive. The local spotter is
  * the authoritative gate; a rare false wake only costs one short ASR turn. */
-constexpr float KWS_WAKE_THRESHOLD = 0.52f;
+constexpr float KWS_WAKE_THRESHOLD = 0.45f;
 
 /* TLS handshake + cJSON + TTS playback share this stack. */
 constexpr size_t WORKER_STACK = 24 * 1024;
@@ -126,27 +134,14 @@ constexpr uint32_t NETWORK_RETRY_DELAY_MS = 2000;
 
 std::vector<uint8_t> make_wake_cue_pcm()
 {
-    constexpr int sample_rate = 16000;
-    constexpr int duration_ms = 140;
-    constexpr double frequency = 880.0;
-    constexpr double amplitude = 0.28;
-    constexpr double pi = 3.14159265358979323846;
-    const size_t sample_count = static_cast<size_t>(sample_rate) * duration_ms / 1000;
-    const size_t fade_samples = static_cast<size_t>(sample_rate) * 12 / 1000;
-    std::vector<int16_t> samples(sample_count);
-    for (size_t i = 0; i < sample_count; i++) {
-        double envelope = 1.0;
-        if (i < fade_samples) {
-            envelope = static_cast<double>(i) / static_cast<double>(fade_samples);
-        } else if (i + fade_samples >= sample_count) {
-            envelope = static_cast<double>(sample_count - i) / static_cast<double>(fade_samples);
-        }
-        const double value = std::sin(2.0 * pi * frequency * static_cast<double>(i) / sample_rate);
-        samples[i] = static_cast<int16_t>(value * amplitude * envelope * 32767.0);
-    }
-    std::vector<uint8_t> pcm(samples.size() * sizeof(int16_t));
-    std::memcpy(pcm.data(), samples.data(), pcm.size());
-    return pcm;
+    static_assert(
+        miku_wake_cue::kSampleRate == 16000 && miku_wake_cue::kSampleCount > 0,
+        "wake cue must be 16 kHz mono PCM"
+    );
+    const auto *bytes = reinterpret_cast<const uint8_t *>(miku_wake_cue::kPcm);
+    return std::vector<uint8_t>(
+        bytes, bytes + (miku_wake_cue::kSampleCount * sizeof(int16_t))
+    );
 }
 
 uint32_t frame_rms(const uint8_t *data, size_t size)
@@ -194,23 +189,19 @@ bool is_connect_failure(const std::string &error)
  * captured. */
 std::string strip_wake_word(std::string text)
 {
-    const size_t begin = text.find_first_not_of(" \t\r\n");
-    if (begin == std::string::npos) {
-        return text;
-    }
-    if (begin > 0) {
-        text.erase(0, begin);
-    }
-    const auto lower = to_lower_ascii(text);
     static constexpr const char *kPrefixes[] = {
         "hi miku", "hi, miku", "hey miku", "hey, miku",
         "hi mike", "hi, mike", "hi mick", "hi, mick", "hi mic", "hi, mic",
-        "hi migu", "hi, migu",
+        "hi migu", "hi, migu", "hi miko", "hi, miko",
+        "hey miko", "hey, miko",
         /* Whisper sometimes hears the English wake word as a phonetic
          * near-miss ("Hannik", "Haniku"). Treat those as the wake phrase too,
          * otherwise a real local KWS wake is rejected after ASR. */
         "hannik", "hannik,", "hanik", "hanik,", "haniku", "haniku,",
         "hi niku", "hi, niku", "hai miku", "hai, miku", "high miku", "high, miku",
+        /* Whisper without the wake prompt hears the clipped "Hi Miku" as
+         * "Hi Amigo"; the PC agent normalizes it, keep the board alias too. */
+        "hi amigo", "hi, amigo", "high amigo", "high, amigo",
         /* Whisper mixes the Chinese "嗨" with Latin "Miku" when the speaker
          * says "Hi Miku" with Chinese intonation. Strip that whole prefix,
          * not just the bare "Miku", so the model sees only the command. */
@@ -221,94 +212,162 @@ std::string strip_wake_word(std::string text)
          * Chinese speech. Keeping them here makes the wake word strip work
          * even when the PC ASR normalization is not available. */
         "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
-        "嗨米库", "嗨，米库", "嗨 米库", "嗨米酷", "嗨，米酷", "嗨 米酷",
-        "嗨米咕", "嗨，米咕", "嗨 米咕",
+        "密库", "密窟", "米窟", "咪窟",
+        "嗨米库", "嗨，米库", "嗨 米库", "嗨,米库", "嗨, 米库",
+        "嗨米酷", "嗨，米酷", "嗨 米酷", "嗨,米酷", "嗨, 米酷",
+        "嗨米咕", "嗨，米咕", "嗨 米咕", "嗨,米咕", "嗨, 米咕",
+        "嗨米古", "嗨，米古", "嗨 米古", "嗨,米古", "嗨, 米古",
+        "嗨密库", "嗨，密库", "嗨 密库", "嗨,密库", "嗨, 密库",
+        "嗨密窟", "嗨，密窟", "嗨 密窟", "嗨,密窟", "嗨, 密窟",
         /* Whisper's Japanese decoder writes the English wake word as katakana
          * when the utterance is Japanese. */
-        "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",
+        "ハイ、ミク", "ハイミク", "はい、ミク", "はいミク",
+        "はい、みく", "はいみく", "はい、miku", "はいmiku",
+        "ハイ、miku", "ハイmiku",
+        "ハイ、みく", "ハイみく",
+        "ハイ、ミコ", "ハイミコ", "はい、ミコ", "はいミコ",
+        "はい、みこ", "はいみこ", "ハイ、みこ", "ハイみこ",
         "ヘイ、ミク", "ヘイミク", "ねえ、ミク", "ねえミク",
-        /* Bare forms: the local KWS + confidence gate already accepted this
-         * turn, so a leading "Miku" is the wake word even when Whisper
+        /* Bare forms: the local KWS + pre-roll verification already accepted
+         * this turn, so a leading "Miku" is the wake word even when Whisper
          * dropped the "Hi"/"嗨". */
-        "miku", "mike", "mick", "migu", "ミク",
+        "miku", "mike", "mick", "migu", "miko", "ミク", "みく", "ミコ", "みこ",
         "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
+        "密库", "密窟", "米窟",
     };
-    for (const auto *prefix : kPrefixes) {
-        const size_t length = std::strlen(prefix);
-        if (lower.compare(0, length, prefix) != 0) {
-            continue;
+    std::string result = std::move(text);
+    for (;;) {
+        const size_t begin = result.find_first_not_of(" \t\r\n");
+        if (begin == std::string::npos) {
+            return std::string();
         }
-        size_t cut = length;
-        static constexpr const char *kSeparators[] = {
-            " ", "\t", ",", ".", "!", "?", "，", "。", "！", "？", "、", "：", ":",
-        };
-        bool removed = true;
-        while (removed && (cut < text.size())) {
-            removed = false;
-            for (const auto *separator : kSeparators) {
-                const size_t separator_length = std::strlen(separator);
-                if (text.compare(cut, separator_length, separator) == 0) {
-                    cut += separator_length;
-                    removed = true;
-                    break;
+        if (begin > 0) {
+            result.erase(0, begin);
+        }
+        const auto lower = to_lower_ascii(result);
+        bool stripped = false;
+        for (const auto *prefix : kPrefixes) {
+            const size_t length = std::strlen(prefix);
+            if (lower.compare(0, length, prefix) != 0) {
+                continue;
+            }
+            size_t cut = length;
+            static constexpr const char *kSeparators[] = {
+                " ", "\t", ",", ".", "!", "?", "，", "。", "！", "？", "、", "：", ":",
+            };
+            bool removed = true;
+            while (removed && (cut < result.size())) {
+                removed = false;
+                for (const auto *separator : kSeparators) {
+                    const size_t separator_length = std::strlen(separator);
+                    if (result.compare(cut, separator_length, separator) == 0) {
+                        cut += separator_length;
+                        removed = true;
+                        break;
+                    }
                 }
             }
+            result.erase(0, cut);
+            stripped = true;
+            break;
         }
-        return text.substr(cut);
+        if (!stripped) {
+            return result;
+        }
     }
-    return text;
 }
 
-/* The local spotter is intentionally sensitive and can fire on loud speech
- * that is not the wake word (for example a conversation continuing after the
- * user said "没事了"). For the first turn opened by the spotter, require the
- * ASR transcript to contain a wake-word variant as well. UI-initiated turns
- * are exempt because the user may press the on-screen button instead. */
-bool has_wake_word(const std::string &text)
+/* Normalize ASR text for wake-phrase matching: lowercase ASCII and drop
+ * spaces, ASCII punctuation and CJK/fullwidth punctuation. Whisper alternates
+ * between "Hi, Miku", "嗨,米库。" and "はい、ミク。". */
+std::string normalize_wake_text(const std::string &text)
 {
-    const auto lower = to_lower_ascii(text);
-    static constexpr const char *kMarkers[] = {
-        "miku", "mike", "mick", "migu", "hi mic", "hi, mic",
-        /* Phonetic near-misses produced by Whisper on the real mic. */
-        "hannik", "hanik", "haniku", "hi niku", "hai miku", "high miku",
-        "嗨, miku", "嗨 miku", "嗨,miku", "嗨miku", "嗨，miku", "嗨， miku",
-        "はにく", "ハニク",
-        /* Whisper often transliterates "Miku" into Chinese. */
-        "咪咕", "咪古", "米谷", "米古", "米库", "咪库", "米酷",
-        "嗨米库", "嗨米酷", "嗨米咕",
-        /* Japanese katakana transcription of "Miku". */
-        "ミク",
-    };
-    for (const auto *marker : kMarkers) {
-        if (lower.find(marker) != std::string::npos) {
-            return true;
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c < 0x80) {
+            if (std::isalnum(c) != 0) {
+                out.push_back(static_cast<char>(std::tolower(c)));
+            }
+            i++;
+            continue;
         }
+        size_t length = 1;
+        uint32_t codepoint = c;
+        if ((c & 0xE0) == 0xC0) {
+            codepoint = c & 0x1F;
+            length = 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            codepoint = c & 0x0F;
+            length = 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            codepoint = c & 0x07;
+            length = 4;
+        }
+        bool valid = (i + length <= text.size());
+        for (size_t k = 1; valid && (k < length); k++) {
+            const unsigned char cc = static_cast<unsigned char>(text[i + k]);
+            if ((cc & 0xC0) != 0x80) {
+                valid = false;
+            } else {
+                codepoint = (codepoint << 6) | (cc & 0x3F);
+            }
+        }
+        if (!valid) {
+            out.push_back(text[i++]);
+            continue;
+        }
+        const bool punctuation = ((codepoint >= 0x2000) && (codepoint <= 0x206F)) ||
+                                 ((codepoint >= 0x3000) && (codepoint <= 0x303F)) ||
+                                 ((codepoint >= 0xFE30) && (codepoint <= 0xFE4F)) ||
+                                 ((codepoint >= 0xFF01) && (codepoint <= 0xFF0F)) ||
+                                 ((codepoint >= 0xFF1A) && (codepoint <= 0xFF20)) ||
+                                 ((codepoint >= 0xFF3B) && (codepoint <= 0xFF40)) ||
+                                 ((codepoint >= 0xFF5B) && (codepoint <= 0xFF65));
+        if (!punctuation) {
+            out.append(text, i, length);
+        }
+        i += length;
     }
-    return false;
+    return out;
 }
 
-/* A bare "Miku" is not enough to prove the user addressed the assistant:
- * background music and videos mention Miku all the time.  A strong match is
- * the full wake phrase (or a Whisper phonetic near-miss of it).  Only these
- * bypass the short-turn confidence check below. */
+/* A bare "Miku" mention in background media is not enough to wake. Require
+ * the full wake phrase (or a Whisper phonetic near-miss of it). Used on the
+ * pre-roll ASR transcript before the command turn may continue, and when a
+ * follow-up window contains only the wake word. */
 bool has_strong_wake_word(const std::string &text)
 {
-    const auto lower = to_lower_ascii(text);
+    const auto normalized = normalize_wake_text(text);
     static constexpr const char *kMarkers[] = {
         "hi miku", "hi, miku", "hey miku", "hey, miku",
         "hi mike", "hi, mike", "hi mick", "hi, mick", "hi mic", "hi, mic",
-        "hi migu", "hi, migu",
+        "hi migu", "hi, migu", "hi miko", "hi, miko",
+        "hey miko", "hey, miko",
         "hannik", "hanik", "haniku", "hi niku",
         "hai miku", "hai, miku", "high miku", "high, miku",
+        "hi amigo", "hi, amigo", "high amigo", "high, amigo",
+        /* Chinese speech sometimes comes back with 嗨 + transliterated Miku. */
         "嗨, miku", "嗨 miku", "嗨,miku", "嗨miku", "嗨，miku", "嗨， miku",
         "はにく", "はにくー", "ハニク", "ハニクー",
-        "嗨米库", "嗨，米库", "嗨 米库", "嗨米酷", "嗨，米酷", "嗨 米酷",
-        "嗨米咕", "嗨，米咕", "嗨 米咕",
-        "ハイ、ミク", "ハイミク", "はい、ミク", "はいみく",
+        "嗨米库", "嗨，米库", "嗨,米库", "嗨 米库",
+        "嗨米酷", "嗨，米酷", "嗨,米酷", "嗨 米酷",
+        "嗨米咕", "嗨，米咕", "嗨,米咕", "嗨 米咕",
+        "嗨米古", "嗨，米古", "嗨,米古", "嗨 米古",
+        "嗨密库", "嗨密酷", "嗨密窟", "嗨米窟",
+        "嗨咪库", "嗨咪咕", "嗨咪古",
+        /* Japanese katakana/hiragana transcription of "Hi Miku". */
+        "ハイ、ミク", "ハイミク", "ハイ、みく", "ハイみく",
+        "ハイ、ミコ", "ハイミコ", "ハイ、みこ", "ハイみこ",
+        "はい、ミク", "はいミク", "はい、みく", "はいみく",
+        "はい、ミコ", "はいミコ", "はい、みこ", "はいみこ",
         "ヘイ、ミク", "ヘイミク", "ねえ、ミク", "ねえミク",
+        "ヘイ、ミコ", "ヘイミコ", "ねえ、ミコ", "ねえミコ",
     };
     for (const auto *marker : kMarkers) {
-        if (lower.find(marker) != std::string::npos) {
+        const auto needle = normalize_wake_text(marker);
+        if (!needle.empty() && (normalized.find(needle) != std::string::npos)) {
             return true;
         }
     }
@@ -591,6 +650,7 @@ bool Deepseek::on_startup()
         std::lock_guard<std::mutex> lock(preroll_mutex_);
         preroll_write_pos_ = 0;
         preroll_total_ = 0;
+        preroll_end_us_ = 0;
     }
 
     /* A previous session may have left terminal events set. `Stopped` in
@@ -621,6 +681,8 @@ void Deepseek::on_shutdown()
     follow_up_turn_ = false;
     follow_up_from_command_ = false;
     local_kws_turn_ = false;
+    wake_asr_verified_ = false;
+    wake_verify_pending_ = false;
 
     if (miku_kws_ != nullptr) {
         miku_kws_->stop();
@@ -646,6 +708,8 @@ bool Deepseek::on_sleep()
     follow_up_turn_ = false;
     follow_up_from_command_ = false;
     local_kws_turn_ = false;
+    wake_asr_verified_ = false;
+    wake_verify_pending_ = false;
     if (miku_kws_ != nullptr) {
         miku_kws_->stop();
     }
@@ -678,6 +742,8 @@ bool Deepseek::on_wakeup()
         /* UI wake-up: the user may press the button instead of saying the
          * wake word, so the first ASR turn must not require it. */
         local_kws_turn_ = false;
+        wake_asr_verified_ = false;
+        wake_verify_pending_ = false;
         wake_detected_us_ = esp_timer_get_time();
         last_user_activity_us_ = wake_detected_us_;
     }
@@ -698,6 +764,8 @@ bool Deepseek::on_interrupt_speaking()
     follow_up_turn_ = false;
     follow_up_from_command_ = false;
     local_kws_turn_ = false;
+    wake_asr_verified_ = false;
+    wake_verify_pending_ = false;
     kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
     if (miku_kws_ != nullptr) {
         miku_kws_->reset();
@@ -714,6 +782,7 @@ bool Deepseek::on_interrupt_speaking()
         std::lock_guard<std::mutex> lock(preroll_mutex_);
         preroll_write_pos_ = 0;
         preroll_total_ = 0;
+        preroll_end_us_ = 0;
     }
     return true;
 }
@@ -750,9 +819,10 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         return true;
     }
 
-    last_encoder_us_.store(esp_timer_get_time());
+    const uint64_t encoder_us = esp_timer_get_time();
+    last_encoder_us_.store(encoder_us);
 
-    /* Keep the last two seconds of standby audio. The spotter only fires after
+    /* Keep the last four seconds of standby audio. The spotter only fires after
      * the wake word, so without this ring the recording would start too late
      * and the VAD would see only silence (the "listening then immediately
      * standby" symptom). Do not update during recording or playback. */
@@ -771,6 +841,7 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         }
         preroll_write_pos_ = (preroll_write_pos_ + len) % PREROLL_RING_BYTES;
         preroll_total_ = std::min(preroll_total_ + len, PREROLL_RING_BYTES);
+        preroll_end_us_ = encoder_us;
     }
 
     /* The local Hi Miku spotter consumes the AFE's direct 16 kHz stream while
@@ -800,6 +871,9 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
             }
             wake_detected_us_ = esp_timer_get_time();
             last_wake_score_.store(miku_kws_->last_score(), std::memory_order_relaxed);
+            last_wake_immediate_.store(miku_kws_->last_immediate(), std::memory_order_relaxed);
+            wake_window_end_us_.store(miku_kws_->detection_window_end_us(),
+                                      std::memory_order_relaxed);
             local_kws_turn_ = true;
             Event ev{};
             ev.type = EventType::WakeStart;
@@ -832,7 +906,7 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
         max_rms_ = rms;
     }
     const bool wake_grace = local_kws_turn_.load() && !follow_up_turn_.load() &&
-                            (record_ms_ < (PREROLL_MS + WAKE_COMMAND_GRACE_MS));
+                            (record_ms_ < (wake_preroll_seed_ms_ + WAKE_COMMAND_GRACE_MS));
     const uint32_t onset_guard_ms =
         follow_up_turn_.load() ? VAD_ONSET_GUARD_MS : WAKE_ONSET_GUARD_MS;
     const bool vad_onset_guard = !speech_started_ && (record_ms_ < onset_guard_ms);
@@ -853,7 +927,10 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
          * command-origin follow-up reopened the microphone forever. The
          * timestamp is refreshed after a non-empty transcript and when a
          * wake starts; genuinely abandoned sessions then time out. */
-        if (!is_listening()) {
+        /* Do not show the listening state for the unverified local KWS
+         * candidate. It is enabled only after pre-roll ASR confirms the
+         * wake phrase; background-speech false hits then stay invisible. */
+        if (!is_listening() && !wake_verify_pending_.load()) {
             (void)set_listening(true);
         }
         ESP_LOGI(TAG, "Speech detected: rms=%u", static_cast<unsigned>(rms));
@@ -879,7 +956,14 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     }
 
     const size_t available_pcm = pcm_length_ - pcm_start_;
-    const bool end_of_speech = speech_started_ && (silence_ms_ >= SILENCE_MS);
+    /* Keep the capture open while the pre-roll ASR verification request is in
+     * flight. The seeded wake word already counts as speech, so the normal
+     * silence timeout would otherwise finalize/stop recording before a slow
+     * network verification returns and could miss a command spoken during
+     * that window. */
+    const bool verification_hold = wake_verify_pending_.load();
+    const bool end_of_speech =
+        !verification_hold && speech_started_ && (silence_ms_ >= SILENCE_MS);
     /* A one-frame click is not an utterance.  Do not tear down the follow-up
      * window for it; discard the blip and keep the microphone open until the
      * configured no-speech timeout. */
@@ -897,12 +981,12 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
     }
     /* After a local wake word, close the turn if the user does not start
      * speaking. The agent then returns to the local Hi Miku spotter. */
-    const bool idle_timeout = !speech_started_ && !awaiting_wake_.load() &&
+    const bool idle_timeout = !verification_hold && !speech_started_ && !awaiting_wake_.load() &&
                               (record_ms_ >= follow_up_timeout_ms_.load(std::memory_order_relaxed));
     /* MAX_RECORD_MS limits an actual utterance. It must not shorten the
      * no-speech follow-up window, otherwise the session ends after 12 s
      * instead of the configured wait. */
-    const bool record_timeout = speech_started_ && (record_ms_ >= MAX_RECORD_MS);
+    const bool record_timeout = !verification_hold && speech_started_ && (record_ms_ >= MAX_RECORD_MS);
     const bool timed_out = record_timeout || idle_timeout;
     const bool buffer_full = (pcm_length_ >= RECORD_MAX_BYTES);
     if (!end_of_speech && !timed_out && !buffer_full) {
@@ -1060,9 +1144,139 @@ void Deepseek::worker_loop()
                 wake_prompted_ = false;
                 follow_up_turn_ = false;
                 follow_up_from_command_ = false;
+                local_kws_turn_ = true;
                 last_user_activity_us_ = esp_timer_get_time();
-                play_wake_cue();
+                worker_busy_ = true;
+
+                /* Mainstream fast path: a confident, sufficiently long local
+                 * detection gets the pre-generated Miku "はい" cue immediately
+                 * and opens the command window locally. No PC ASR round trip
+                 * sits between the wake word and the voice feedback. Short or
+                 * ambiguous detections still take the silent ASR verification
+                 * path below so unrelated sounds cannot make a sound. */
+                if (last_wake_immediate_.load(std::memory_order_relaxed)) {
+                    wake_verify_pending_ = false;
+                    wake_asr_verified_ = false;
+                    wake_prompted_ = false;
+                    follow_up_turn_ = false;
+                    follow_up_from_command_ = false;
+                    local_kws_turn_ = true;
+                    event_generation_++;
+                    if (event_queue_ != nullptr) {
+                        xQueueReset(event_queue_);
+                    }
+                    (void)set_listening(false);
+                    (void)set_agent_speaking_text("我在听");
+                    play_wake_cue();
+                    if (interrupt_.load() || !running_.load()) {
+                        end_conversation("");
+                        break;
+                    }
+                    suppress_preroll_seed_ = true;
+                    begin_recording();
+                    worker_busy_ = false;
+                    ESP_LOGI(
+                        TAG,
+                        "Immediate local Hi Miku cue (score=%d/1000); listening for command",
+                        static_cast<int>(last_wake_score_.load() * 1000.0f)
+                    );
+                    break;
+                }
+
+                wake_verify_pending_ = true;
+                /* Ambiguous local candidate: keep the silent pre-roll ASR
+                 * check. There is no audible cue and the listening indicator
+                 * stays off until ASR confirms the wake phrase. */
                 begin_recording();
+
+                const size_t wake_bytes = wake_preroll_seed_bytes_;
+                auto client = get_client();
+                std::string wake_text;
+                std::string wake_error;
+                bool request_ok = false;
+                const uint64_t verify_start_us = esp_timer_get_time();
+                if ((client != nullptr) && (wake_bytes >= MIN_PCM_BYTES)) {
+                    request_ok = client->transcribe(
+                                     pcm_buffer_, wake_bytes, wake_text, wake_error, true
+                                 );
+                } else if (client == nullptr) {
+                    wake_error = "DeepSeek client unavailable";
+                } else {
+                    wake_error = "not enough pre-roll audio";
+                }
+                const uint32_t verify_ms =
+                    static_cast<uint32_t>((esp_timer_get_time() - verify_start_us) / 1000);
+                const bool verified = request_ok && has_strong_wake_word(wake_text);
+                if (interrupt_.load() || !running_.load() ||
+                        (event.generation != event_generation_.load())) {
+                    ESP_LOGI(TAG, "Wake verification cancelled");
+                    discard_wake_candidate();
+                    break;
+                }
+                if (!verified) {
+                    if (!request_ok) {
+                        ESP_LOGW(
+                            TAG,
+                            "Local wake verification failed (%s); ignoring candidate "
+                            "(score=%d/1000 preroll=%u ms)",
+                            wake_error.c_str(),
+                            static_cast<int>(last_wake_score_.load() * 1000.0f),
+                            static_cast<unsigned>(wake_bytes / 32)
+                        );
+                    } else {
+                        ESP_LOGI(
+                            TAG,
+                            "Ignoring local KWS candidate without verified wake word "
+                            "(score=%d/1000 preroll=%u ms len=%u)",
+                            static_cast<int>(last_wake_score_.load() * 1000.0f),
+                            static_cast<unsigned>(wake_bytes / 32),
+                            static_cast<unsigned>(utf8_length(wake_text))
+                        );
+                    }
+                    discard_wake_candidate();
+                    break;
+                }
+                ESP_LOGI(
+                    TAG, "Local Hi Miku verified by ASR (score=%d/1000); recording command",
+                    static_cast<int>(last_wake_score_.load() * 1000.0f)
+                );
+                wake_verify_pending_ = false;
+                wake_asr_verified_ = true;
+                /* If the verified wake clip contained only the wake phrase and
+                 * no new speech arrived after it, skip the second full-ASR
+                 * round trip. Waiting for ASR on the same wake word took ~2.5 s
+                 * more and made users think nothing had happened. */
+                const bool verify_wake_only = strip_wake_word(wake_text).empty();
+                bool command_after_verify = false;
+                if (verify_wake_only) {
+                    constexpr size_t FRAME_BYTES = 320 * sizeof(int16_t);
+                    const size_t end = pcm_length_;
+                    size_t speech_frames = 0;
+                    for (size_t offset = wake_preroll_seed_bytes_;
+                            offset + FRAME_BYTES <= end; offset += FRAME_BYTES) {
+                        if (frame_rms(pcm_buffer_ + offset, FRAME_BYTES) >= SPEECH_RMS_THRESHOLD) {
+                            speech_frames++;
+                            if (speech_frames >= 10) {
+                                command_after_verify = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ESP_LOGI(
+                    TAG, "Wake verify: wake_only=%d command_after=%d pcm_len=%u asr_ms=%u",
+                    verify_wake_only ? 1 : 0, command_after_verify ? 1 : 0,
+                    static_cast<unsigned>(pcm_length_), static_cast<unsigned>(verify_ms)
+                );
+                if (verify_wake_only && !command_after_verify) {
+                    acknowledge_wake_only();
+                    break;
+                }
+                if (recording_.load() && conversation_active_.load() && !awaiting_wake_.load()) {
+                    (void)set_listening(true);
+                }
+                last_user_activity_us_ = esp_timer_get_time();
+                worker_busy_ = false;
             }
             break;
         case EventType::WakeEnd:
@@ -1071,9 +1285,41 @@ void Deepseek::worker_loop()
             }
             break;
         case EventType::UtteranceReady:
+            /* Ignore a stale event queued while a wake verification request
+             * was in flight and the candidate was then discarded. */
+            if (!conversation_active_.load() || awaiting_wake_.load()) {
+                break;
+            }
             process_utterance();
             break;
         case EventType::CancelRecording:
+            if (!conversation_active_.load() || awaiting_wake_.load()) {
+                break;
+            }
+            /* A turn whose wake phrase was already verified on the pre-roll
+             * must not vanish silently just because the user only said
+             * "Hi Miku" and waited (or spoke too softly for the VAD). Treat
+             * it like the wake-only branch in process_utterance: acknowledge
+             * after verification and open one follow-up command window. */
+            if (local_kws_turn_.load() && wake_asr_verified_.load()) {
+                ESP_LOGI(TAG, "Verified wake with no command; acknowledging and listening");
+                wake_asr_verified_ = false;
+                wake_verify_pending_ = false;
+                (void)set_agent_speaking_text("我在听");
+                play_wake_cue();
+                if (interrupt_.load()) {
+                    end_conversation("");
+                    break;
+                }
+                local_kws_turn_ = false;
+                conversation_active_ = true;
+                awaiting_wake_ = false;
+                follow_up_turn_ = true;
+                follow_up_from_command_ = false;
+                worker_busy_ = false;
+                begin_recording();
+                break;
+            }
             /* No usable speech in this window. One follow-up window is allowed
              * after a reply; if it is empty, return to the local spotter. Do
              * not reopen the microphone silently: that made the board look
@@ -1097,16 +1343,47 @@ void Deepseek::worker_loop()
     }
 }
 
+void Deepseek::acknowledge_wake_only()
+{
+    /* Verified wake without a command: acknowledge immediately with the
+     * local cue and status text, then open one follow-up command window
+     * without uploading the same wake word to ASR a second time. */
+    recording_ = false;
+    wake_verify_pending_ = false;
+    wake_asr_verified_ = false;
+    local_kws_turn_ = false;
+    wake_prompted_ = false;
+    follow_up_turn_ = true;
+    follow_up_from_command_ = false;
+    conversation_active_ = true;
+    awaiting_wake_ = false;
+    worker_busy_ = false;
+    /* Drop any UtteranceReady/CancelRecording queued while the wake
+     * verification request was in flight. */
+    event_generation_++;
+    if (event_queue_ != nullptr) {
+        xQueueReset(event_queue_);
+    }
+    (void)set_listening(false);
+    (void)set_agent_speaking_text("我在听");
+    play_wake_cue();
+    if (interrupt_.load() || !running_.load()) {
+        end_conversation("");
+        return;
+    }
+    ESP_LOGI(TAG, "Wake-only acknowledged; listening for the command");
+    begin_recording();
+}
+
 void Deepseek::play_wake_cue()
 {
     if (!running_.load() || interrupt_.load()) {
         return;
     }
-    /* The local spotter already confirmed the wake word. Give immediate
-     * audible feedback instead of waiting for the ASR round trip, which can
-     * take several seconds and made users repeat "Hi Miku" into the command
-     * window. The cue is generated locally, so it does not depend on Wi-Fi or
-     * the PC TTS service. */
+    /* Local audible feedback: the immediate high-confidence wake path and the
+     * verified wake-only/follow-up cases. The pre-generated Miku "はい" cue is
+     * compiled into the app, so it does not depend on Wi-Fi or the PC TTS
+     * service. */
     reset_interrupted_speaking();
     (void)set_listening(false);
     const auto pcm = make_wake_cue_pcm();
@@ -1120,20 +1397,15 @@ void Deepseek::play_wake_cue()
     if (fed) {
         (void)wait_for_audio_playback_drained(1000);
         /* is_stream_drained() only reports the decoder queue as empty once
-         * the chunk has been handed to HAL; the 140 ms tone still has to be
-         * played by the speaker. Keep speaking=true (so the mic frames do not
-         * enter the pre-roll ring) and wait out the actual cue + tail before
-         * opening the command turn. */
+         * the chunk has been handed to HAL; the 360 ms "はい" voice still has
+         * to be played by the speaker. Keep speaking=true (so the mic frames
+         * do not enter the pre-roll ring) and wait out the actual cue + tail
+         * before opening the command turn. */
         vTaskDelay(pdMS_TO_TICKS(CUE_PLAYBACK_SETTLE_MS));
     }
     (void)set_speaking(false);
-    /* Drop the cue tail (and any echo) so it is not uploaded as part of the
-     * command. Frames arriving after this point seed the command pre-roll. */
-    {
-        std::lock_guard<std::mutex> lock(preroll_mutex_);
-        preroll_write_pos_ = 0;
-        preroll_total_ = 0;
-    }
+    /* is_speaking() was true for the whole cue and settle period, so no cue
+     * echo entered the ring. */
     ESP_LOGD(TAG, "Wake cue played (fed=%d)", fed ? 1 : 0);
 }
 
@@ -1146,8 +1418,11 @@ void Deepseek::begin_recording()
     silence_ms_ = 0;
     max_rms_ = 0;
     preroll_speech_frames_ = 0;
+    wake_preroll_seed_ms_ = 0;
+    wake_preroll_seed_bytes_ = 0;
     speech_started_ = false;
     onset_guard_logged_ = false;
+    wake_asr_verified_ = false;
     interrupt_ = false;
     playback_stop_ = false;
     first_audio_us_ = 0;
@@ -1159,9 +1434,19 @@ void Deepseek::begin_recording()
      * reply of this new turn can be played. */
     reset_interrupted_speaking();
     /* Only the wake-triggered turn gets the pre-roll. Follow-up/re-listen
-     * windows must not replay the previous utterance or the TTS tail. */
-    if (!follow_up_turn_.load()) {
+     * windows must not replay the previous utterance or the TTS tail. The
+     * immediate-cue path starts after the local "はい" cue and deliberately
+     * skips the old wake audio so the command window is clean. */
+    const bool skip_preroll = suppress_preroll_seed_;
+    suppress_preroll_seed_ = false;
+    if (!follow_up_turn_.load() && !skip_preroll) {
         seed_preroll();
+        /* A local KWS turn is only a candidate until its pre-roll passes ASR.
+         * Keep the UI on 待唤醒 during the silent capture/verification. */
+        if (!wake_verify_pending_.load()) {
+            (void)set_listening(true);
+        }
+    } else if (skip_preroll) {
         (void)set_listening(true);
     } else {
         /* The follow-up microphone is open, but do not show "聆听中" until
@@ -1181,19 +1466,56 @@ void Deepseek::seed_preroll()
         return;
     }
 
-    std::lock_guard<std::mutex> lock(preroll_mutex_);
-    const size_t total = preroll_total_;
-    if (total < MIN_PCM_BYTES) {
-        return;
-    }
+    constexpr size_t max_verify_bytes = static_cast<size_t>(PREROLL_MS) * 16000 / 1000 * sizeof(int16_t);
+    /* The CNN pass takes ~850 ms after detection_window_end_us; the wake word
+     * continues during that time. Do not slice a fixed 1.2 s ending at the
+     * current time: that covers only 350 ms before the analysed window end and
+     * can chop the first syllable when the wake started early in the window.
+     * Also keep 2.0 s BEFORE the window end. The KWS window is only 1 s and
+     * ignores its oldest 180 ms, yet its classifier can fire on the trailing
+     * part of a phrase whose first syllable ("Hi Mi") is already more than 1 s
+     * before the window end. A 1.0 s lookback then still cut normal-volume
+     * wakes in half; Whisper heard only the tail ("Hi Meekle" / "Nara" /
+     * "Meow"). The 4 s standby ring holds earlier audio; keep everything from
+     * 2.0 s before the window end through the end of the inference period. */
+    constexpr uint64_t WAKE_VERIFY_LOOKBACK_US = 2000ULL * 1000ULL;
+    constexpr size_t max_seed_bytes = PREROLL_RING_BYTES;
+    size_t total = 0;
+    size_t verify_bytes = 0;
+    uint32_t wake_age_ms = 0;
+    {
+        std::lock_guard<std::mutex> lock(preroll_mutex_);
+        const size_t available = std::min(preroll_total_, PREROLL_RING_BYTES);
+        const uint64_t wake_end_us = wake_verify_pending_.load() ?
+                                     wake_window_end_us_.load(std::memory_order_relaxed) : 0;
+        const uint64_t preroll_end_us = preroll_end_us_;
+        if ((wake_end_us != 0) && (preroll_end_us > wake_end_us)) {
+            wake_age_ms = static_cast<uint32_t>((preroll_end_us - wake_end_us) / 1000);
+            const uint64_t start_us = (wake_end_us > WAKE_VERIFY_LOOKBACK_US) ?
+                                      (wake_end_us - WAKE_VERIFY_LOOKBACK_US) : 0;
+            const uint64_t span_us = preroll_end_us - start_us;
+            total = static_cast<size_t>((span_us * 16000ULL * sizeof(int16_t)) / 1000000ULL);
+            if (total > max_seed_bytes) {
+                total = max_seed_bytes;
+            }
+        } else {
+            total = std::min(available, max_verify_bytes);
+        }
+        total = std::min(total, available) & ~static_cast<size_t>(1U);
+        if (total < MIN_PCM_BYTES) {
+            return;
+        }
+        verify_bytes = total;
 
-    const size_t start = (preroll_write_pos_ + PREROLL_RING_BYTES - total) % PREROLL_RING_BYTES;
-    const size_t first = std::min(total, PREROLL_RING_BYTES - start);
-    memcpy(pcm_buffer_, preroll_ring_ + start, first);
-    if (first < total) {
-        memcpy(pcm_buffer_ + first, preroll_ring_, total - first);
+        const size_t start = (preroll_write_pos_ + PREROLL_RING_BYTES - total) % PREROLL_RING_BYTES;
+        const size_t first = std::min(total, PREROLL_RING_BYTES - start);
+        memcpy(pcm_buffer_, preroll_ring_ + start, first);
+        if (first < total) {
+            memcpy(pcm_buffer_ + first, preroll_ring_, total - first);
+        }
     }
     pcm_length_ = total;
+    wake_preroll_seed_bytes_ = verify_bytes;
 
     /* Scan the pre-roll so the VAD knows the wake word was already spoken.
      * Without this it waits for new speech, sees only the trailing silence,
@@ -1210,6 +1532,7 @@ void Deepseek::seed_preroll()
         }
     }
     record_ms_ = static_cast<uint32_t>(total / sizeof(int16_t) * 1000 / 16000);
+    wake_preroll_seed_ms_ = record_ms_;
     preroll_speech_frames_ = static_cast<uint32_t>(speech_frames);
     /* The pre-roll usually contains the wake word and often the first part of
      * the command. Count that speech as the start of the turn, but pair it
@@ -1228,8 +1551,9 @@ void Deepseek::seed_preroll()
     }
     pcm_start_ = 0;
     ESP_LOGI(
-        TAG, "Pre-roll seeded: %u ms, speech_frames=%u, max rms %u",
-        static_cast<unsigned>(record_ms_), static_cast<unsigned>(speech_frames),
+        TAG, "Pre-roll seeded: %u ms, verify=%u ms, kws_age=%u ms, speech_frames=%u, max rms %u",
+        static_cast<unsigned>(record_ms_), static_cast<unsigned>(verify_bytes / 32),
+        static_cast<unsigned>(wake_age_ms), static_cast<unsigned>(speech_frames),
         static_cast<unsigned>(max_rms_)
     );
 }
@@ -1271,6 +1595,8 @@ void Deepseek::finish_turn()
         follow_up_turn_ = false;
         follow_up_from_command_ = false;
         local_kws_turn_ = false;
+        wake_asr_verified_ = false;
+        wake_verify_pending_ = false;
         kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
         worker_busy_ = false;
         (void)set_listening(false);
@@ -1288,6 +1614,22 @@ void Deepseek::finish_turn()
     begin_recording();
 }
 
+void Deepseek::discard_wake_candidate()
+{
+    /* The pre-roll ASR did not confirm "Hi Miku". Stop the local capture
+     * without uploading it, invalidate any UtteranceReady/CancelRecording
+     * event queued by the audio task during the verification request, and
+     * return silently to wake-word standby. */
+    wake_verify_pending_ = false;
+    wake_asr_verified_ = false;
+    recording_ = false;
+    event_generation_++;
+    if (event_queue_ != nullptr) {
+        xQueueReset(event_queue_);
+    }
+    end_conversation("");
+}
+
 void Deepseek::end_conversation(const std::string &tts_text)
 {
     recording_ = false;
@@ -1297,6 +1639,8 @@ void Deepseek::end_conversation(const std::string &tts_text)
     follow_up_turn_ = false;
     follow_up_from_command_ = false;
     local_kws_turn_ = false;
+    wake_asr_verified_ = false;
+    wake_verify_pending_ = false;
     kws_suppress_until_us_ = esp_timer_get_time() + KWS_SUPPRESS_AFTER_TURN_US;
     playback_stop_ = true;
     if (miku_kws_ != nullptr) {
@@ -1309,6 +1653,7 @@ void Deepseek::end_conversation(const std::string &tts_text)
         std::lock_guard<std::mutex> lock(preroll_mutex_);
         preroll_write_pos_ = 0;
         preroll_total_ = 0;
+        preroll_end_us_ = 0;
     }
     (void)set_listening(false);
 
@@ -1557,6 +1902,8 @@ bool Deepseek::handle_local_command(const std::string &text)
 void Deepseek::process_utterance()
 {
     worker_busy_ = true;
+    wake_asr_verified_ = false;
+    wake_verify_pending_ = false;
     if (interrupt_.load()) {
         /* Stop was pressed after finalize_recording() queued this event but
          * before the worker picked it up. Do not upload a cancelled turn. */
@@ -1628,37 +1975,12 @@ void Deepseek::process_utterance()
 
     ESP_LOGI(TAG, "ASR: %s", text.c_str());
 
-    /* The local spotter opens the turn, but background media (a Miku song,
-     * TV, or a video) can produce a high-scoring hit. Whisper usually keeps
-     * the full "Hi Miku" phrase; accept that unconditionally. If the
-     * transcript has no full wake phrase, only accept a short turn with a
-     * very confident spotter score. This preserves a real command whose wake
-     * word was dropped while rejecting long media transcripts. */
-    if (!text.empty() && local_kws_turn_.load() && !follow_up_turn_.load()) {
-        const bool strong_wake = has_strong_wake_word(text);
-        const float wake_score = last_wake_score_.load(std::memory_order_relaxed);
-        const bool short_turn = (speech_ms_ <= 3500) && (utf8_length(text) <= 24);
-        /* The local spotter is the authoritative wake gate. The immediate
-         * cue means the command usually starts after the wake word, so the
-         * transcript does not contain "Hi Miku"; requiring the old 0.85 score
-         * would reject every real command from a normal-distance speaker.
-         * Still reject long media transcripts and empty/noisy turns. */
-        if (!strong_wake && !(short_turn && (wake_score >= KWS_WAKE_THRESHOLD))) {
-            ESP_LOGW(
-                TAG,
-                "Ignoring likely false wake (wake=%d score=%d/1000 speech=%u ms len=%u)",
-                has_wake_word(text) ? 1 : 0,
-                static_cast<int>(wake_score * 1000.0f),
-                static_cast<unsigned>(speech_ms_),
-                static_cast<unsigned>(utf8_length(text))
-            );
-            end_conversation("");
-            return;
-        }
-        if (!has_wake_word(text)) {
-            ESP_LOGW(TAG, "ASR has no wake word; accepting short confident local KWS turn");
-        }
-    }
+    /* The local spotter is not trusted by itself: WakeStart already sent the
+     * seeded pre-roll through ASR and required a strong wake-word phrase
+     * before this utterance was allowed to continue. UI-initiated turns are
+     * explicitly requested by the user and do not need a spoken wake word.
+     * Do not require the full pre-roll+command transcript to repeat the wake
+     * phrase, since Whisper can drop it once a longer command follows. */
 
     /* Keep the raw transcript so an empty ASR result (silence/noise after a
      * false KWS hit) is not mistaken for a wake-only turn. Only a non-empty
@@ -1941,7 +2263,30 @@ std::vector<std::string> Deepseek::split_sentences(const std::string &text) cons
     if (begin != std::string::npos) {
         sentences.push_back(current.substr(begin));
     }
-    return sentences;
+
+    /* A one- or two-character interjection (for example "诶？") still pays
+     * the fixed TTS round-trip cost, but its audio is much shorter than the
+     * time needed to synthesize the following sentence. The speaker therefore
+     * falls silent between the two chunks, and the tiny first call delays the
+     * real answer. Merge only such very short chunks into the next sentence.
+     * Do not merge Japanese chunks: concatenating two Japanese sentences
+     * without a pause can make the Miku model ramble (observed 17 s of audio
+     * for a short greeting). Longer Chinese clauses still stay separate so
+     * playback can start while the next sentence is synthesized. */
+    constexpr size_t MIN_MERGE_BYTES = 12; // about 3 CJK characters
+    std::vector<std::string> merged;
+    merged.reserve(sentences.size());
+    for (auto &sentence : sentences) {
+        const bool can_merge =
+            !merged.empty() && (merged.back().size() < MIN_MERGE_BYTES) &&
+            !contains_kana(merged.back()) && !contains_kana(sentence);
+        if (can_merge) {
+            merged.back() += sentence;
+        } else {
+            merged.push_back(std::move(sentence));
+        }
+    }
+    return merged;
 }
 
 void Deepseek::playback_task(void *arg)

@@ -180,8 +180,10 @@ private:
     bool validate_info(DeepseekInfo &info);
     bool ensure_worker();
     void begin_recording();
+    void acknowledge_wake_only();
     void play_wake_cue();
     void seed_preroll();
+    void discard_wake_candidate();
     void finalize_recording();
     void process_utterance();
     void finish_turn();
@@ -226,14 +228,28 @@ private:
      * command at all must not be re-armed forever. */
     std::atomic<bool> follow_up_from_command_{false};
     /* True only for the first turn opened by the local Hi Miku spotter. The
-     * spotter can false-fire on loud background speech, so the first ASR
-     * transcript must still contain a wake-word variant. UI-initiated sessions
-     * clear this flag and do not require the spoken wake word. */
+     * spotter can false-fire on background speech, so a local wake is
+     * verified by ASR on its pre-roll before the turn continues. UI-initiated
+     * sessions clear this flag and do not require the spoken wake word. */
     std::atomic<bool> local_kws_turn_{false};
+    /* Pre-roll ASR confirmed the full wake phrase for the turn opened by the
+     * local spotter. If VAD then captures no command speech at all, the turn
+     * is a wake-only request rather than a failed noise candidate. */
+    std::atomic<bool> wake_asr_verified_{false};
+    /* True from the local KWS candidate capture until the pre-roll ASR check
+     * finishes. The capture runs silently and the listening indicator stays
+     * on "待唤醒" so false KWS candidates do not flash "聆听中". */
+    std::atomic<bool> wake_verify_pending_{false};
     /* Classifier score of the local detection that opened the current first
-     * turn. The worker uses it to reject a short media clip that the spotter
-     * misread as "Hi Miku" when ASR did not hear the wake phrase. */
+     * turn. Kept for diagnostics. */
     std::atomic<float> last_wake_score_{0.0f};
+    /* True when the local detection was confident enough to play the local
+     * Miku "はい" cue and start listening immediately, without a PC ASR
+     * round trip. Ambiguous detections stay on the silent verification path. */
+    std::atomic<bool> last_wake_immediate_{false};
+    /* Set only around the immediate-cue begin_recording() call so the fresh
+     * command window does not copy the earlier wake phrase into its upload. */
+    bool suppress_preroll_seed_ = false;
     /* No-speech window after a wake or after a reply, configured by the app
      * and applied through DeepseekInfo. Kept atomic because set_info() can run
      * while the audio callback is reading it. */
@@ -261,18 +277,26 @@ private:
      * a real "Hi Miku" from a loud transient that produced an empty ASR
      * result. */
     uint32_t preroll_speech_frames_ = 0;
+    uint32_t wake_preroll_seed_ms_ = 0;
+    /* Rounded byte count of the 1.2 s slice ending at the analysed KWS window
+     * (start of pcm_buffer_). The worker sends this snapshot for wake-word
+     * verification; audio after it is kept so command speech spoken while the
+     * KWS inference ran is not lost. */
+    size_t wake_preroll_seed_bytes_ = 0;
     bool speech_started_ = false;
     bool onset_guard_logged_ = false;
 
-    /* Continuous ring of the standby microphone stream (2 s, PSRAM). The
-     * local spotter fires after the wake word has already been spoken, so the
-     * first recording window used to miss the beginning of the command and
-     * the VAD cancelled it as "no speech". On a wake we copy this ring into
-     * pcm_buffer_ and seed the VAD, so the whole "Hi Miku, ..." utterance is
-     * sent to ASR. */
+    /* Continuous ring of the standby microphone stream (4 s, PSRAM). The
+     * local spotter fires after the wake word has already been spoken and its
+     * CNN pass adds latency, so on a wake we copy a slice aligned to the
+     * analysed KWS window (1.2 s before the window end) plus all audio up to
+     * the detection poll into pcm_buffer_. That keeps the wake word for ASR
+     * verification and any command speech spoken during inference. */
     uint8_t *preroll_ring_ = nullptr;
     size_t preroll_write_pos_ = 0;
     size_t preroll_total_ = 0;
+    uint64_t preroll_end_us_ = 0;
+    std::atomic<uint64_t> wake_window_end_us_{0};
     std::mutex preroll_mutex_;
 
     /* Sentence-level TTS pipeline: the worker synthesizes the next sentence
