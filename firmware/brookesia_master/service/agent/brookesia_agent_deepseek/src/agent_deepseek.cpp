@@ -871,7 +871,6 @@ bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
             }
             wake_detected_us_ = esp_timer_get_time();
             last_wake_score_.store(miku_kws_->last_score(), std::memory_order_relaxed);
-            last_wake_immediate_.store(miku_kws_->last_immediate(), std::memory_order_relaxed);
             wake_window_end_us_.store(miku_kws_->detection_window_end_us(),
                                       std::memory_order_relaxed);
             local_kws_turn_ = true;
@@ -1148,45 +1147,12 @@ void Deepseek::worker_loop()
                 last_user_activity_us_ = esp_timer_get_time();
                 worker_busy_ = true;
 
-                /* Mainstream fast path: a confident, sufficiently long local
-                 * detection gets the pre-generated Miku "はい" cue immediately
-                 * and opens the command window locally. No PC ASR round trip
-                 * sits between the wake word and the voice feedback. Short or
-                 * ambiguous detections still take the silent ASR verification
-                 * path below so unrelated sounds cannot make a sound. */
-                if (last_wake_immediate_.load(std::memory_order_relaxed)) {
-                    wake_verify_pending_ = false;
-                    wake_asr_verified_ = false;
-                    wake_prompted_ = false;
-                    follow_up_turn_ = false;
-                    follow_up_from_command_ = false;
-                    local_kws_turn_ = true;
-                    event_generation_++;
-                    if (event_queue_ != nullptr) {
-                        xQueueReset(event_queue_);
-                    }
-                    (void)set_listening(false);
-                    (void)set_agent_speaking_text("我在听");
-                    play_wake_cue();
-                    if (interrupt_.load() || !running_.load()) {
-                        end_conversation("");
-                        break;
-                    }
-                    suppress_preroll_seed_ = true;
-                    begin_recording();
-                    worker_busy_ = false;
-                    ESP_LOGI(
-                        TAG,
-                        "Immediate local Hi Miku cue (score=%d/1000); listening for command",
-                        static_cast<int>(last_wake_score_.load() * 1000.0f)
-                    );
-                    break;
-                }
-
+                /* Every local KWS detection is only a candidate: unrelated
+                 * speech and media can score higher than a real "Hi Miku", so
+                 * never play the cue or show listening until the silent
+                 * pre-roll ASR check confirms the full wake phrase. This keeps
+                 * false wakes completely silent and out of the turn loop. */
                 wake_verify_pending_ = true;
-                /* Ambiguous local candidate: keep the silent pre-roll ASR
-                 * check. There is no audible cue and the listening indicator
-                 * stays off until ASR confirms the wake phrase. */
                 begin_recording();
 
                 const size_t wake_bytes = wake_preroll_seed_bytes_;
@@ -1380,10 +1346,9 @@ void Deepseek::play_wake_cue()
     if (!running_.load() || interrupt_.load()) {
         return;
     }
-    /* Local audible feedback: the immediate high-confidence wake path and the
-     * verified wake-only/follow-up cases. The pre-generated Miku "はい" cue is
-     * compiled into the app, so it does not depend on Wi-Fi or the PC TTS
-     * service. */
+    /* Local audible feedback for a verified wake-only turn. The pre-generated
+     * Miku "はい" cue is compiled into the app, so it does not depend on
+     * Wi-Fi or the PC TTS service. */
     reset_interrupted_speaking();
     (void)set_listening(false);
     const auto pcm = make_wake_cue_pcm();
@@ -1434,20 +1399,14 @@ void Deepseek::begin_recording()
      * reply of this new turn can be played. */
     reset_interrupted_speaking();
     /* Only the wake-triggered turn gets the pre-roll. Follow-up/re-listen
-     * windows must not replay the previous utterance or the TTS tail. The
-     * immediate-cue path starts after the local "はい" cue and deliberately
-     * skips the old wake audio so the command window is clean. */
-    const bool skip_preroll = suppress_preroll_seed_;
-    suppress_preroll_seed_ = false;
-    if (!follow_up_turn_.load() && !skip_preroll) {
+     * windows must not replay the previous utterance or the TTS tail. */
+    if (!follow_up_turn_.load()) {
         seed_preroll();
         /* A local KWS turn is only a candidate until its pre-roll passes ASR.
          * Keep the UI on 待唤醒 during the silent capture/verification. */
         if (!wake_verify_pending_.load()) {
             (void)set_listening(true);
         }
-    } else if (skip_preroll) {
-        (void)set_listening(true);
     } else {
         /* The follow-up microphone is open, but do not show "聆听中" until
          * the VAD actually hears a voice. Showing it for every idle 6 s

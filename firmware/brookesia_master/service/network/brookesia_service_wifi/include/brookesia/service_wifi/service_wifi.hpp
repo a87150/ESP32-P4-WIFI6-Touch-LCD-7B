@@ -319,6 +319,7 @@ private:
     uint8_t connect_retries_ = 0;
     uint32_t consecutive_connect_failures_ = 0;
     bool restart_reconnect_pending_ = false;
+    bool auto_reboot_pending_ = false;
     std::queue<GeneralAction> general_action_pending_queue_;
     std::queue<GeneralAction> general_action_ready_queue_;
     lib_utils::TaskSchedulerTaskId general_action_queue_processing_task_ = 0;

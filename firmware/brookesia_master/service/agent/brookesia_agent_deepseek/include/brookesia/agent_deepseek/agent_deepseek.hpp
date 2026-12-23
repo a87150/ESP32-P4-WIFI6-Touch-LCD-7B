@@ -243,13 +243,6 @@ private:
     /* Classifier score of the local detection that opened the current first
      * turn. Kept for diagnostics. */
     std::atomic<float> last_wake_score_{0.0f};
-    /* True when the local detection was confident enough to play the local
-     * Miku "はい" cue and start listening immediately, without a PC ASR
-     * round trip. Ambiguous detections stay on the silent verification path. */
-    std::atomic<bool> last_wake_immediate_{false};
-    /* Set only around the immediate-cue begin_recording() call so the fresh
-     * command window does not copy the earlier wake phrase into its upload. */
-    bool suppress_preroll_seed_ = false;
     /* No-speech window after a wake or after a reply, configured by the app
      * and applied through DeepseekInfo. Kept atomic because set_info() can run
      * while the audio callback is reading it. */

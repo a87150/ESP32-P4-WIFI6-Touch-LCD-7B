@@ -62,14 +62,6 @@ constexpr float kStrongHitThreshold = 0.85f;
 constexpr float kMediumHitThreshold = 0.48f;
 constexpr int kMediumHitMinFrames = 12;
 constexpr float kMediumHitMinRms = 70.0f;
-/* Mainstream immediate-feedback gate: a candidate with a confident score AND
- * a substantial speech duration can play the local "はい" cue and start
- * listening without waiting for PC ASR.  Short/ambiguous candidates (including
- * the old 0.99 click false positives that had only 14-16 speech frames) stay on
- * the silent ASR-verification path instead of making a sound. */
-constexpr float kImmediateHitThreshold = 0.55f;
-constexpr int kImmediateHitMinFrames = 18;
-constexpr float kImmediateHitMinRms = 75.0f;
 constexpr uint32_t kInferencePeriodMs = 250;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
@@ -228,7 +220,6 @@ bool MikuKws::start()
 
     detected_.store(false);
     last_score_.store(0.0f);
-    last_immediate_.store(false);
     running_.store(true);
     BaseType_t created = xTaskCreate(task_entry, "miku_kws", 12 * 1024, this, 3, &task_);
     if (created != pdPASS) {
@@ -314,7 +305,6 @@ void MikuKws::reset()
     }
     detected_.store(false);
     last_score_.store(0.0f);
-    last_immediate_.store(false);
     detection_window_end_us_.store(0);
 }
 
@@ -558,21 +548,16 @@ void MikuKws::task_loop()
                                  (speech_frames >= kMediumHitMinFrames) &&
                                  (window_rms >= kMediumHitMinRms);
         const bool accepted = history_hit || strong_hit || medium_hit;
-        const bool immediate = (score >= kImmediateHitThreshold) &&
-                               (speech_frames >= kImmediateHitMinFrames) &&
-                               (window_rms >= kImmediateHitMinRms);
         if (accepted) {
             const TickType_t now = xTaskGetTickCount();
             if ((now - state_->last_detect_tick) >= pdMS_TO_TICKS(kRefractoryMs)) {
                 state_->last_detect_tick = now;
                 state_->history = 0;
                 detection_window_end_us_.store(window_end_us, std::memory_order_relaxed);
-                last_immediate_.store(immediate, std::memory_order_relaxed);
                 detected_.store(true);
                 ESP_LOGI(
-                    TAG, "Hi Miku detected (score %.3f, hits=%d, frames=%d, rms=%.0f%s%s%s)",
+                    TAG, "Hi Miku candidate (score %.3f, hits=%d, frames=%d, rms=%.0f%s%s)",
                     score, hits, speech_frames, window_rms,
-                    immediate ? ", immediate" : ", verify",
                     strong_hit ? ", strong" : "", medium_hit ? ", medium" : ""
                 );
             } else {

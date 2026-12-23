@@ -10,6 +10,8 @@
 #include <string_view>
 #include <utility>
 #include "boost/format.hpp"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "brookesia/service_wifi/macro_configs.h"
 #if !BROOKESIA_SERVICE_WIFI_SERVICE_ENABLE_DEBUG_LOG
 #   define BROOKESIA_LOG_DISABLE_DEBUG_TRACE 1
@@ -208,6 +210,32 @@ bool is_same_ap(const ConnectApInfo &left, const ConnectApInfo &right)
     return (left.ssid == right.ssid) && (left.password == right.password);
 }
 
+/* The ESP-Hosted C6 can get stuck after a Wi-Fi AUTH_EXPIRE failure: no
+ * amount of station reconnect or Stop->Start recovers it, while a host reboot
+ * resets the C6 through ESP-Hosted and restores the link. Persist a small
+ * attempt counter in RTC no-init memory (survives esp_restart, reset after a
+ * successful connection) and cap automatic reboots so a real router outage
+ * does not create an endless reboot loop. */
+constexpr uint32_t kAutoRebootMagic = 0x57494652u; // "WIFR"
+constexpr uint32_t kAutoRebootMaxAttempts = 2;
+constexpr uint32_t kAutoRebootAfterFailures = 6;
+
+struct AutoRebootState {
+    uint32_t magic;
+    uint32_t attempts;
+};
+
+RTC_NOINIT_ATTR AutoRebootState s_auto_reboot_state;
+
+AutoRebootState &auto_reboot_state()
+{
+    if (s_auto_reboot_state.magic != kAutoRebootMagic) {
+        s_auto_reboot_state.magic = kAutoRebootMagic;
+        s_auto_reboot_state.attempts = 0;
+    }
+    return s_auto_reboot_state;
+}
+
 } // namespace
 
 std::string Wifi::get_component_version()
@@ -269,6 +297,7 @@ void Wifi::on_deinit()
     connect_retries_ = 0;
     consecutive_connect_failures_ = 0;
     restart_reconnect_pending_ = false;
+    auto_reboot_pending_ = false;
     connecting_ap_info_ = {};
 
     {
@@ -295,6 +324,7 @@ bool Wifi::on_start()
     connect_retries_ = 0;
     consecutive_connect_failures_ = 0;
     restart_reconnect_pending_ = false;
+    auto_reboot_pending_ = false;
     connecting_ap_info_ = {};
 
     BROOKESIA_CHECK_FALSE_RETURN(configure_hal_interfaces(), false, "Failed to configure Wi-Fi HAL interfaces");
@@ -1456,6 +1486,20 @@ bool Wifi::schedule_auto_connect_retry(uint32_t delay_ms)
         BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
         auto_connect_task_ = 0;
+        if (auto_reboot_pending_) {
+            auto_reboot_pending_ = false;
+            auto_reboot_state().attempts++;
+            const uint32_t attempt = auto_reboot_state().attempts;
+            if (attempt <= kAutoRebootMaxAttempts) {
+                BROOKESIA_LOGW(
+                    "Wi-Fi recovery: automatic host reboot attempt %1%/%2% "
+                    "(C6 link did not recover after %3% failures)",
+                    attempt, kAutoRebootMaxAttempts, consecutive_connect_failures_
+                );
+                esp_restart();
+                return;
+            }
+        }
         if (restart_reconnect_pending_) {
             // The retry timer fired while the device is still disconnected, so
             // it is safe to cycle the stack now. The Stopped event handler will
@@ -1712,6 +1756,9 @@ bool Wifi::update_connected_ap_info()
     connect_retries_ = 0;
     consecutive_connect_failures_ = 0;
     restart_reconnect_pending_ = false;
+    auto_reboot_pending_ = false;
+    /* A successful connection ends the recovery episode. */
+    auto_reboot_state().attempts = 0;
     auto connected_ap_info = connecting_ap_info_;
     if (!connected_ap_info.is_valid()) {
         connected_ap_info = station_iface_->get_target_connect_ap_info();
@@ -1785,6 +1832,22 @@ bool Wifi::handle_unexpected_disconnected(bool was_connecting)
         "Unexpected disconnect, consecutive failures(%1%), next retry in %2% ms",
         consecutive_connect_failures_, delay_ms
     );
+
+    const uint32_t reboot_attempts = auto_reboot_state().attempts;
+    const bool auto_reboot_allowed = (reboot_attempts < kAutoRebootMaxAttempts);
+    if ((consecutive_connect_failures_ >= kAutoRebootAfterFailures) && auto_reboot_allowed) {
+        BROOKESIA_LOGW(
+            "Scheduling automatic host reboot after %1% consecutive failures "
+            "(attempt %2%/%3%; resets the hosted C6 Wi-Fi stack)",
+            consecutive_connect_failures_, reboot_attempts + 1, kAutoRebootMaxAttempts
+        );
+        auto_reboot_pending_ = true;
+    } else if ((consecutive_connect_failures_ >= kAutoRebootAfterFailures) && !auto_reboot_allowed) {
+        BROOKESIA_LOGW(
+            "Automatic host reboot limit reached (%1%); continuing normal Wi-Fi retries",
+            kAutoRebootMaxAttempts
+        );
+    }
 
     // After several failures the hosted/C6 Wi-Fi stack can end up in a state
     // where esp_wifi_connect() keeps failing without a useful error. Flag the
