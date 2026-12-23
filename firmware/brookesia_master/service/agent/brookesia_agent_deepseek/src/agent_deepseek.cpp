@@ -102,9 +102,9 @@ constexpr size_t PRE_ROLL_BYTES = 16000 * 2 / 5; // 200 ms before speech
 constexpr size_t PREROLL_RING_BYTES = 4 * 16000 * 2;
 /* Include the last 1.2 s before the cue (the wake word and a little context)
  * in the command upload so the PC ASR can verify that "Hi Miku" was actually
- * spoken. Without this, Chinese speech that happens to score around 0.9 on
- * the local spotter (for example "没事了") opened a turn and the assistant
- * answered a random transcript. */
+ * spoken. Without this, unrelated Chinese speech that happens to score around
+ * 0.9 on the local spotter opened a turn and the assistant answered a random
+ * transcript. */
 constexpr uint32_t PREROLL_MS = 1200;
 /* After a local wake, give the speaker a moment to start the command before
  * the normal silence timeout can close the turn. The pre-roll already marks
@@ -490,6 +490,20 @@ bool contains_kana(const std::string &text)
     return false;
 }
 
+bool is_ascii_english(const std::string &text)
+{
+    bool has_letter = false;
+    for (const unsigned char ch : text) {
+        if (ch >= 0x80) {
+            return false;
+        }
+        if (((ch >= 'A') && (ch <= 'Z')) || ((ch >= 'a') && (ch <= 'z'))) {
+            has_letter = true;
+        }
+    }
+    return has_letter;
+}
+
 bool is_exit_command(const std::string &text)
 {
     const auto lower = to_lower_ascii(text);
@@ -501,13 +515,12 @@ bool is_exit_command(const std::string &text)
         "退出", "结束", "再见", "拜拜", "不用了", "别听了",
         "停止监听", "关闭助手", "关闭对话", "退出对话",
         /* Whisper often returns Traditional Chinese even when the speaker
-         * uses Simplified. Match both scripts so "沒事了" actually exits. */
+         * uses Simplified. Match both scripts so "再見" actually exits. */
         "結束", "再見", "別聽了", "停止監聽", "關閉助手", "關閉對話", "退出對話",
-        /* Natural ways to end a hands-free conversation. Keep these explicit
-         * full phrases; bare "好了" / "可以了" are too easy to confuse with
-         * device commands such as "好了，播放音乐". */
-        "没事了", "没有事了", "没什么事了", "没有了", "没什么了",
-        "沒事了", "沒有事了", "沒什麼事了", "沒有了", "沒什麼了",
+        /* Explicit conversational endings. Keep these full phrases; bare
+         * "好了" / "可以了" are too easy to confuse with device commands such
+         * as "好了，播放音乐". Avoid "没事了" because it is common in normal
+         * conversation and would end a turn accidentally. */
         "不聊了", "不用聊了", "先这样", "就这样吧", "结束吧",
         "先這樣", "就這樣吧", "結束吧", "可以结束了", "可以結束了",
         /* Japanese ways to end the session. Avoid bare "大丈夫" / "いい",
@@ -2010,7 +2023,9 @@ void Deepseek::process_utterance()
     /* Explicit exit intent must stop the session immediately instead of
      * opening another follow-up window. */
     if (is_exit_command(text)) {
-        const std::string goodbye = contains_kana(text) ? "はい、さようなら" : "好的，再见";
+        const std::string goodbye = contains_kana(text)
+            ? "はい、さようなら"
+            : (is_ascii_english(text) ? "Goodbye!" : "好的，再见");
         (void)set_agent_speaking_text(goodbye);
         end_conversation(goodbye);
         return;

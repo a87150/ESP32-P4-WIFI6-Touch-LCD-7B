@@ -117,8 +117,8 @@ the PC agent. The microphone is used locally by a small log-mel CNN keyword
 spotter trained for `Hi Miku`; it runs on the AFE's direct 16 kHz stream and
 replaces WakeNet. No PCM is recorded or uploaded until that local wake word is
 detected. The session stays open after the reply, so follow-up questions work
-without repeating the wake word; say `没事了` / `没有事了` (or a Japanese exit
-phrase such as `さようなら`) to end it. If only the wake word was heard, a
+without repeating the wake word; say `再见` / `さようなら` / `goodbye`
+(or another explicit exit phrase) to end it. If only the wake word was heard, a
 command window is opened; its length is the follow-up wait configured in the
 AI app's Settings (default 6 s, adjustable 3–30 s), and silence ends it quietly.
 Audio is uploaded only for an active turn. Chinese and Japanese are detected

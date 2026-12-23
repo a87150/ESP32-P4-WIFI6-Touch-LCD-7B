@@ -170,7 +170,7 @@ std::string general_state_text(const std::string &state)
 std::string provider_hint_text(int follow_up_seconds)
 {
     return "本地唤醒「Hi Miku」；回答后 " + std::to_string(follow_up_seconds) +
-           " 秒内可直接追问，没说话就回到待唤醒；说「没事了」结束";
+           " 秒内可直接追问，没说话就回到待唤醒；说「再见 / さようなら / goodbye」结束";
 }
 
 } // namespace
