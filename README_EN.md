@@ -1,0 +1,77 @@
+# ESP32-P4-WIFI6-Touch-LCD-7B — Miku AI Voice Product Firmware
+
+[简体中文](README.md) | English
+
+Waveshare ESP32-P4 7-inch touch board firmware with an ESP-Brookesia desktop,
+system monitor, media apps, and the **Miku AI Voice** assistant.
+
+## Features
+
+- Miku AI Voice: local “Hi Miku” wake word, continuous conversation, Chinese /
+  Japanese / English turns, Miku TTS with English fallback, configurable
+  follow-up wait, and a background-listening switch.
+- System Monitor: CPU, memory, network, temperature, and process overview from
+  the PC relay.
+- Media apps: music, video, gallery, recorder, and file manager.
+- Wi-Fi provisioning, status bar, gestures, wallpaper, and the standard
+  Brookesia keyboard.
+
+## Hardware
+
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024 × 600, GT911 touch)
+- ESP32-C6 hosted Wi-Fi
+- On-board audio, SD card, and camera
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | Factory recovery image (full flash @ `0x0`) |
+| `firmware/backups/` | Original partition-table backups |
+| `firmware/brookesia_master/examples/system_monitor/` | Product firmware source |
+| `firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py` | PC relay for AI Voice and system monitoring |
+
+## Build and Flash
+
+```bash
+cd firmware/brookesia_master/examples/system_monitor
+idf.py build
+```
+
+Flash only the application and storage partitions:
+
+```powershell
+.\flash_app.ps1 -Port COM3
+```
+
+`flash_app.ps1` writes the application at `0x110000` and the littlefs storage
+image at `0x1000000`. **Do not use `idf.py flash`**: the bootloader, partition
+table, NVS, and factory assets must stay untouched.
+
+See [firmware/README.md](firmware/README.md) for recovery, configuration, and
+the C6 update policy.
+
+## PC Relay
+
+Run the relay on the PC that hosts the LLM, ASR, and TTS services:
+
+```bash
+python firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py
+```
+
+Configure the board’s AI settings with the PC’s LAN IP and port (default
+`8787`). Model names, API keys, ASR, and TTS stay on the PC.
+
+## Recovery
+
+For a full-factory restore, write
+`firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` at `0x0` with esptool.
+Use application/storage flashing for normal updates.
+
+## Notes
+
+- Production builds keep `CONFIG_SPIRAM_XIP_FROM_PSRAM` disabled.
+- C6 OTA is gated by `CONFIG_C6_OTA_ON_BOOT` and remains disabled until the C6
+  slave firmware update is validated over UART.
+- The product tree is maintained in `firmware/brookesia_master`; upstream
+  Waveshare content that is not used by the product has been removed.
