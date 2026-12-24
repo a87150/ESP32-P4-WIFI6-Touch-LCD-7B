@@ -172,6 +172,10 @@ uses the English SAPI voice. The PC agent uses local models by default:
   `说客 -> shuì kè`). Words jieba splits into separate tokens, and `曲 = qǔ`
   compounds such as `曲作者`, get a TTS-only homophone rewrite; the board and
   logs keep the original characters. Add new cases to the tables in that file.
+- **Ellipses**: GSV-TTS-Lite maps `…` to a pause phone that makes the Miku
+  fine-tune sound garbled or stretched. On the private TTS copy only, `……`,
+  `...` and `。。。` are rewritten to an ordinary comma (or a final period);
+  the reply shown on the board and in the logs stays unchanged.
 - If the Miku model is missing, still warming up, or produces an implausibly
   short clip, the agent automatically falls back to Windows SAPI
   (`Microsoft Huihui Desktop` by default). `--tts auto` prefers Miku,

@@ -1457,6 +1457,19 @@ def normalize_miku_text(text: str, language: str = "zh") -> str:
 
         text = apply_zh_tts_overrides(text)
 
+    # GSV-TTS-Lite turns "…" into a standalone pause phone. Consecutive
+    # ellipses (common in LLM replies, e.g. "嗯……") collapse to one pause token,
+    # and this Miku fine-tune often garbles or drags audio after it. Replace
+    # every ellipsis form with ordinary clause punctuation before synthesis;
+    # the trailing-punctuation rule below turns a sentence-final one into "。".
+    ellipsis = r"\s*(?:…|\.{3,}|。{3,})+\s*"
+    if language == "ja":
+        text = re.sub(ellipsis, "、", text)
+    elif language == "en":
+        text = re.sub(ellipsis, ", ", text)
+    else:
+        text = re.sub(ellipsis, "，", text)
+
     # Markdown/emoji/control characters are not part of the voice model.
     text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", text)
     text = re.sub(r"[`*_#>|~\[\]{}]", "", text)
