@@ -18,7 +18,7 @@
 #
 # Original stock table (9 MB factory + ota_0/ota_1/assets) is backed up in
 # firmware/backups/partition-table-0x8000-original.bin, and the complete stock
-# flash image is firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin (flash at
+# flash image is firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin (flash at
 # 0x0) if the board ever has to be returned to the factory demo.
 nvsfactory, data, nvs,     0x9000,   0x32000,
 nvs,        data, nvs,     0x3b000,  0xd2000,

@@ -26,7 +26,7 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 
 | Path | Purpose |
 | --- | --- |
-| `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | Factory recovery image (full flash @ `0x0`) |
+| `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | Factory recovery image (full flash @ `0x0`) |
 | `firmware/backups/` | Original partition-table backups |
 | `firmware/brookesia_master/examples/system_monitor/` | Product firmware source |
 | `firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py` | PC relay for AI Voice and system monitoring |
@@ -65,7 +65,7 @@ Configure the board’s AI settings with the PC’s LAN IP and port (default
 ## Recovery
 
 For a full-factory restore, write
-`firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` at `0x0` with esptool.
+`firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` at `0x0` with esptool.
 Use application/storage flashing for normal updates.
 
 ## Notes

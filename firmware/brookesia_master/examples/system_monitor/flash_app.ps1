@@ -1,7 +1,7 @@
 # Flash ONLY the app partition and the storage (littlefs) data partition.
 # Bootloader / partition table / NVS / factory assets are NEVER touched.
 # Full-factory restore is always possible with
-# firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin @0x0.
+# firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin @0x0.
 param(
     [string]$Port = "COM3",
     # Python that has esptool installed. Defaults to `python` on PATH, which is

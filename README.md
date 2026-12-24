@@ -21,7 +21,7 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | 出厂恢复镜像（整片烧录 @ `0x0`） |
+| `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | 出厂恢复镜像（整片烧录 @ `0x0`） |
 | `firmware/backups/` | 原始分区表备份 |
 | `firmware/brookesia_master/examples/system_monitor/` | 产品固件源码 |
 | `firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py` | AI 语音与系统监控的 PC 中继服务 |
@@ -55,7 +55,7 @@ python firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.
 
 ## 恢复
 
-如需整机恢复，使用 esptool 把 `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` 写到 `0x0`。日常更新请只烧录应用和存储分区。
+如需整机恢复，使用 esptool 把 `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` 写到 `0x0`。日常更新请只烧录应用和存储分区。
 
 ## 备注
 

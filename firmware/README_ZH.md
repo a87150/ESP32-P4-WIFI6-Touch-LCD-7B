@@ -8,7 +8,7 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` | 出厂还原镜像（整片烧录 @ `0x0`） |
+| `ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | 出厂还原镜像（整片烧录 @ `0x0`） |
 | `backups/` | 原始分区表备份 |
 | `brookesia_master/examples/system_monitor/` | 产品固件（ESP-Brookesia System Monitor + AI Voice） |
 
@@ -17,7 +17,7 @@
 出厂专用二进制是不可变的交付制品，其 SHA-256 为：
 
 ```text
-3a60bb19b90f04914ac1173d9a63df19eeb3626662c72d7d631028aded00c6df
+8eb423480642feef658d80ac9e796e66f212cbd94f0e9e38b8a3ac2862af3e7e
 ```
 
 该镜像仅用于 `0x0` 整片恢复；产品构建不会重建或重新打包它。

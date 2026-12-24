@@ -57,7 +57,7 @@ bootloader, partition table, NVS and the factory assets are never touched.
 
 The partition table at `0x8000` only needs flashing when `partitions.csv`
 changes (backups in `firmware/backups/`). Factory restore: flash
-`firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin` at `0x0`.
+`firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` at `0x0`.
 
 ## C6 coprocessor update (Wi-Fi / BLE)
 
@@ -264,4 +264,4 @@ local Miku TTS endpoint.
   slideshow is off by default as well.
 - Waveshare publishes a XiaoZhi AI image for this board (✅ in the wiki table),
   but it replaces this firmware and partition table; the two cannot be switched
-  in one click. Restore with `firmware/ESP32-P4-WIFI6-Touch-LCD-7B-FactoryOnly.bin`.
+  in one click. Restore with `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin`.
