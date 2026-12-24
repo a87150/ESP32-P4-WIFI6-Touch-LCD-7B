@@ -31,7 +31,7 @@ SDIO C6: RST 54, CLK 18, CMD 19, D0-D3 14-17, 40 MHz 4-bit).
 
 ```powershell
 # from the ESP-IDF environment
-cd firmware/brookesia_master/examples/system_monitor
+cd firmware/brookesia_master/products/system_monitor
 idf.py set-target esp32p4                       # first time only
 idf.py gen-bmgr-config -b esp32_p4_wifi6_touch_lcd_7b   # first time only
 idf.py build

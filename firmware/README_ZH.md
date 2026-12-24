@@ -10,7 +10,7 @@
 | --- | --- |
 | `ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | 出厂还原镜像（整片烧录 @ `0x0`） |
 | `backups/` | 原始分区表备份 |
-| `brookesia_master/examples/system_monitor/` | 产品固件（ESP-Brookesia System Monitor + AI Voice） |
+| `brookesia_master/products/system_monitor/` | 产品固件（ESP-Brookesia System Monitor + AI Voice） |
 
 ## 还原镜像完整性
 
@@ -24,7 +24,7 @@
 
 ## 产品固件
 
-`brookesia_master/examples/system_monitor/` 是当前维护的产品工程，基于
+`brookesia_master/products/system_monitor/` 是当前维护的产品工程，基于
 ESP-Brookesia 0.8.3，适配：
 
 - `waveshare/esp32_p4_wifi6_touch_lcd_7b` BSP 3.0.0
@@ -37,7 +37,7 @@ ESP-Brookesia 0.8.3，适配：
 构建：
 
 ```bash
-cd firmware/brookesia_master/examples/system_monitor
+cd firmware/brookesia_master/products/system_monitor
 idf.py build
 ```
 

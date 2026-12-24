@@ -1,7 +1,7 @@
 ## IDF Component Manager Manifest File
 #
-# This project lives INSIDE the esp-brookesia clone (examples/system_monitor),
-# so override_path values use the same ../../../../ relative layout as the
+# This project lives inside the brookesia_master tree (products/system_monitor),
+# so override_path values keep the same ../../../../ relative layout as the
 # upstream examples/system/super.
 #
 dependencies:

@@ -28,13 +28,13 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 | --- | --- |
 | `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | Factory recovery image (full flash @ `0x0`) |
 | `firmware/backups/` | Original partition-table backups |
-| `firmware/brookesia_master/examples/system_monitor/` | Product firmware source |
-| `firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py` | PC relay for AI Voice and system monitoring |
+| `firmware/brookesia_master/products/system_monitor/` | Product firmware source |
+| `firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py` | PC relay for AI Voice and system monitoring |
 
 ## Build and Flash
 
 ```bash
-cd firmware/brookesia_master/examples/system_monitor
+cd firmware/brookesia_master/products/system_monitor
 idf.py build
 ```
 
@@ -56,7 +56,7 @@ the C6 update policy.
 Run the relay on the PC that hosts the LLM, ASR, and TTS services:
 
 ```bash
-python firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py
+python firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py
 ```
 
 Configure the board’s AI settings with the PC’s LAN IP and port (default

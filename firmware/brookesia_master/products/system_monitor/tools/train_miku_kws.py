@@ -13,7 +13,7 @@ per 200 ms, which leaves plenty of CPU for the rest of the firmware.
 
 Usage (from the repository root, with the PC agent running for Miku samples):
 
-    python firmware/brookesia_master/examples/system_monitor/tools/train_miku_kws.py
+    python firmware/brookesia_master/products/system_monitor/tools/train_miku_kws.py
 
 Outputs:
     firmware/brookesia_master/service/agent/brookesia_agent_deepseek/src/miku_kws_model.cpp

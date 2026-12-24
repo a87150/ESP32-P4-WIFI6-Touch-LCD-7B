@@ -23,13 +23,13 @@
 | --- | --- |
 | `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | 出厂恢复镜像（整片烧录 @ `0x0`） |
 | `firmware/backups/` | 原始分区表备份 |
-| `firmware/brookesia_master/examples/system_monitor/` | 产品固件源码 |
-| `firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py` | AI 语音与系统监控的 PC 中继服务 |
+| `firmware/brookesia_master/products/system_monitor/` | 产品固件源码 |
+| `firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py` | AI 语音与系统监控的 PC 中继服务 |
 
 ## 编译和烧录
 
 ```bash
-cd firmware/brookesia_master/examples/system_monitor
+cd firmware/brookesia_master/products/system_monitor
 idf.py build
 ```
 
@@ -48,7 +48,7 @@ idf.py build
 在运行大模型、ASR 和 TTS 服务的 PC 上启动中继：
 
 ```bash
-python firmware/brookesia_master/examples/system_monitor/tools/pc_monitor_agent.py
+python firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py
 ```
 
 在开发板的 AI 设置里填写 PC 的局域网 IP 和端口（默认 `8787`）。模型名称、API Key、ASR 和 TTS 都保留在 PC 端。

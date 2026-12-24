@@ -11,7 +11,7 @@ source for ESP32-P4-WIFI6-Touch-LCD-7B.
 | --- | --- |
 | `ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | Factory recovery image (full flash @ `0x0`) |
 | `backups/` | Original partition-table backups |
-| `brookesia_master/examples/system_monitor/` | Product firmware (ESP-Brookesia System Monitor + AI Voice) |
+| `brookesia_master/products/system_monitor/` | Product firmware (ESP-Brookesia System Monitor + AI Voice) |
 
 ## Recovery Image Integrity
 
@@ -26,7 +26,7 @@ rebuilt or repackaged by the product build.
 
 ## Product Firmware
 
-`brookesia_master/examples/system_monitor/` is the maintained product tree. It
+`brookesia_master/products/system_monitor/` is the maintained product tree. It
 is based on ESP-Brookesia 0.8.3 and is adapted for:
 
 - `waveshare/esp32_p4_wifi6_touch_lcd_7b` BSP 3.0.0
@@ -39,7 +39,7 @@ is based on ESP-Brookesia 0.8.3 and is adapted for:
 Build:
 
 ```bash
-cd firmware/brookesia_master/examples/system_monitor
+cd firmware/brookesia_master/products/system_monitor
 idf.py build
 ```
 
