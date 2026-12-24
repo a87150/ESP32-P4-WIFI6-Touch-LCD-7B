@@ -1451,6 +1451,11 @@ def normalize_miku_text(text: str, language: str = "zh") -> str:
         # "Text processing produced no valid segments", which is what caused the
         # date reply to fall back to Windows SAPI.
         text = re.sub(r"([零〇一二三四五六七八九十两]+)\s*号", r"\1日", text)
+        # Fix common heteronyms on a private copy for TTS only; the board/logs
+        # keep the original text. See miku_pronunciation.py.
+        from miku_pronunciation import apply_zh_tts_overrides
+
+        text = apply_zh_tts_overrides(text)
 
     # Markdown/emoji/control characters are not part of the voice model.
     text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", text)
@@ -1635,6 +1640,11 @@ class MikuTTS:
     def _ensure_engine(self):
         if self.engine is not None:
             return self.engine
+        # Register common Chinese polyphone corrections before GSV builds its
+        # pypinyin G2P, so warm-up and the first real reply both use them.
+        from miku_pronunciation import install_zh_pronunciation_overrides
+
+        install_zh_pronunciation_overrides()
         from gsv_tts import TTS
 
         if self.gpt_model and self.sovits_model:

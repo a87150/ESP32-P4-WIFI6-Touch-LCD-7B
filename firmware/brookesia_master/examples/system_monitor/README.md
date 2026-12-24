@@ -166,6 +166,12 @@ uses the English SAPI voice. The PC agent uses local models by default:
   `miku_e10_s260.pth`, `miku_ref_cn.wav`) and the GSV base models at
   `%LOCALAPPDATA%\esp32-p4-ai\gsv\`. Replies are converted to 16 kHz mono WAV
   for the board.
+- **Polyphones**: before Miku synthesis the agent installs a curated pypinyin
+  phrase table from `tools/miku_pronunciation.py` (for example
+  `新曲 / 主题曲 / 曲风 -> qǔ`, `重来 -> chóng`, `踏实 -> tā shi`,
+  `说客 -> shuì kè`). Words jieba splits into separate tokens, and `曲 = qǔ`
+  compounds such as `曲作者`, get a TTS-only homophone rewrite; the board and
+  logs keep the original characters. Add new cases to the tables in that file.
 - If the Miku model is missing, still warming up, or produces an implausibly
   short clip, the agent automatically falls back to Windows SAPI
   (`Microsoft Huihui Desktop` by default). `--tts auto` prefers Miku,
