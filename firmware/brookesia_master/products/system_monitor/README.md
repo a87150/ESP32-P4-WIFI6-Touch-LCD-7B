@@ -52,7 +52,7 @@ bootloader, partition table, NVS and the factory assets are never touched.
 
 | Partition | Offset | Size |
 | --- | --- | --- |
-| `factory` (app) | `0x110000` | 14.94 MB |
+| `factory` (app) | `0x110000` | 13 MiB (`0xD00000`) |
 | `storage` (littlefs) | `0x1000000` | 16 MB |
 
 The partition table at `0x8000` only needs flashing when `partitions.csv`
@@ -135,8 +135,8 @@ uses the English SAPI voice. The PC agent uses local models by default:
   `--wake-asr-model` / `WAKE_ASR_MODEL` (`same` reuses the main model). Command
   transcription still uses the main model. `--asr-language auto` is the
   default, so each utterance is detected as Chinese or Japanese; use `zh`/`ja`
-  only to force one
-  language. Use `--asr deepseek` only if you want the old cloud fallback.
+  only to force one language. Use `--asr deepseek` only if you want the old
+  cloud fallback.
   Short Japanese commands are sometimes auto-detected as Chinese (for example,
   “今、何時？” can come back as “現在幾點？”), which used to make the reply
   Chinese. When the Chinese decision is below 0.80 confidence, or the English

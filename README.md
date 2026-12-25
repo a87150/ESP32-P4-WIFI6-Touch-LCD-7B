@@ -25,6 +25,12 @@
 | `firmware/backups/` | 原始分区表备份 |
 | `firmware/brookesia_master/products/system_monitor/` | 产品固件源码 |
 | `firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py` | AI 语音与系统监控的 PC 中继服务 |
+| `docs/` | 技术文档（系统总览、AI 语音、PC 中继、媒体应用、编译烧录与排障） |
+
+## 技术文档
+
+详细技术文档见 [docs/README.md](docs/README.md)：系统架构、`Hi Miku` 本地唤醒与静默校验、
+PC 中继 API/模型配置、媒体应用格式、编译烧录恢复及常见故障排查。
 
 ## 编译和烧录
 

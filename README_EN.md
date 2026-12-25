@@ -30,6 +30,13 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 | `firmware/backups/` | Original partition-table backups |
 | `firmware/brookesia_master/products/system_monitor/` | Product firmware source |
 | `firmware/brookesia_master/products/system_monitor/tools/pc_monitor_agent.py` | PC relay for AI Voice and system monitoring |
+| `docs/` | Technical documentation (system overview, voice stack, PC relay, media apps, build/flash/recovery, troubleshooting) |
+
+## Documentation
+
+See [docs/README.md](docs/README.md) for the technical documentation set: system
+architecture, local `Hi Miku` wake with silent verification, PC relay API/model
+setup, media formats, build/flash/recovery, and troubleshooting.
 
 ## Build and Flash
 
