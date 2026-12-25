@@ -34,9 +34,10 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 
 ## Documentation
 
-See [docs/README.md](docs/README.md) for the technical documentation set: system
-architecture, local `Hi Miku` wake with silent verification, PC relay API/model
-setup, media formats, build/flash/recovery, and troubleshooting.
+See [docs/BROOKESIA_7B.md](docs/BROOKESIA_7B.md) for the system overview and the
+[Chinese README](README.md) for the full documentation index (system architecture,
+local `Hi Miku` wake with silent verification, PC relay API/model setup, media
+formats, build/flash/recovery, and troubleshooting).
 
 ## Build and Flash
 
