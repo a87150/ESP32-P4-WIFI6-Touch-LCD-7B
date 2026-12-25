@@ -129,8 +129,13 @@ uses the English SAPI voice. The PC agent uses local models by default:
 
 - **ASR**: `faster-whisper large-v3` on CUDA. The model lives at
   `%LOCALAPPDATA%\esp32-p4-ai\faster-whisper-large-v3`; override it with
-  `--asr-model` or `ASR_MODEL`. `--asr-language auto` is the default, so each
-  utterance is detected as Chinese or Japanese; use `zh`/`ja` only to force one
+  `--asr-model` or `ASR_MODEL`. Silent wake verification uses a separate fast
+  English-only `small.en` model (~0.2–0.5 s instead of ~0.8–1.0 s for
+  large-v3); it is resolved automatically from the Hugging Face cache or
+  `--wake-asr-model` / `WAKE_ASR_MODEL` (`same` reuses the main model). Command
+  transcription still uses the main model. `--asr-language auto` is the
+  default, so each utterance is detected as Chinese or Japanese; use `zh`/`ja`
+  only to force one
   language. Use `--asr deepseek` only if you want the old cloud fallback.
   Short Japanese commands are sometimes auto-detected as Chinese (for example,
   “今、何時？” can come back as “現在幾點？”), which used to make the reply
@@ -210,13 +215,20 @@ local Miku TTS endpoint.
 ### AI Voice maintenance notes
 
 - The local KWS is the wake gate. A full `Hi Miku` phrase is accepted directly;
-  a short turn without the phrase needs both sufficient KWS confidence and a
-  plausible speech length, which rejects most background-media false wakes.
-  The normal wake threshold is `0.52`; the single-window medium-hit path also
-  requires at least 35 speech frames and RMS ≥ 180, and KWS input is suppressed
-  for 1 s after a turn/TTS tail to avoid echo re-wakes. A 140 ms 880 Hz local cue
-  plays immediately on `WakeStart`, before the recording/ASR round-trip, so the
-  user does not repeat “Hi Miku” while waiting for the PC.
+  a short turn without the phrase needs sufficient KWS confidence and plausible
+  speech length, which rejects most background-media false wakes. The normal
+  wake threshold is `0.45`; single-window paths also require speech-length
+  checks (`>= 0.85` strong or `>= 0.48` medium with `>= 12` frames and RMS
+  `>= 70`), and KWS input is suppressed for 1 s after a turn/TTS tail to avoid
+  echo re-wakes. The 1 s log-mel CNN uses a 150 ms cadence (back-to-back if an
+  inference overruns it), fused convolution/ReLU/pooling and an internal-RAM
+  workspace; measured candidate delay (`kws_age`) dropped from ~0.71 s to
+  ~0.36 s. Every local candidate is still verified silently by the PC ASR
+  (`small.en`) before any cue, status text or recording command turn starts;
+  unrelated sounds therefore stay silent. Wake-only turns acknowledge with the
+  local Miku cue only after that verification and a short command-start grace
+  (`320 ms`); the cue is followed by the `560 ms` settle before the follow-up
+  microphone window opens.
 - Capture VAD uses a `72 / 55` RMS onset/hysteresis pair: once speech starts,
   quiet-but-voiced frames still count as speech and only frames below 55
   advance the silence timer. The old `100 / 80` pair discarded soft commands as

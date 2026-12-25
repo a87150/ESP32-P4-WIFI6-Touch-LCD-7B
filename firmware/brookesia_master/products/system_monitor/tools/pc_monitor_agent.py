@@ -24,6 +24,8 @@ Local ASR (default; no cloud key needed for recognition):
     # Default model path on Windows:
     # %LOCALAPPDATA%\\esp32-p4-ai\\faster-whisper-large-v3
     # Override with --asr-model or the ASR_MODEL environment variable.
+    # Silent wake verification uses a fast English-only helper model
+    # (small.en; --wake-asr-model / WAKE_ASR_MODEL, "same" reuses the main model).
 
 Local Miku TTS (default when installed; SAPI is the fallback):
     pip install gsv-tts-lite
@@ -193,6 +195,40 @@ def default_asr_model() -> str:
 
 
 DEFAULT_ASR_MODEL = default_asr_model()
+
+
+def default_wake_asr_model() -> str:
+    """Return the local fast Whisper model used only to verify wake candidates.
+
+    The board's local KWS already proved there is a wake-sized acoustic event;
+    this second stage only needs to confirm the short English wake phrase.  A
+    small English-only model verifies a clip in ~0.2-0.5 s on the GPU instead
+    of ~0.8-1.0 s for large-v3, which is the largest remaining wake-latency win.
+    Command transcription still uses the multilingual main model.
+    """
+    override = os.environ.get("WAKE_ASR_MODEL", "").strip()
+    if override:
+        return override
+    local = os.path.join(
+        os.environ.get("LOCALAPPDATA", ""), "esp32-p4-ai", "faster-whisper-small.en"
+    )
+    if os.path.isdir(local):
+        return local
+    try:
+        cache_root = Path.home() / ".cache" / "huggingface" / "hub"
+        snapshots = sorted(
+            (cache_root / "models--Systran--faster-whisper-small.en" / "snapshots").glob(
+                "*/model.bin"
+            )
+        )
+        if snapshots:
+            return str(snapshots[-1].parent)
+    except OSError:
+        pass
+    return "small.en"
+
+
+DEFAULT_WAKE_ASR_MODEL = default_wake_asr_model()
 DEFAULT_MIKU_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", ""), "esp32-p4-ai", "miku"
 )
@@ -862,18 +898,55 @@ def _normalize_wake_near_misses(text: str) -> str:
 class LocalASR:
     """Optional faster-whisper backend. Falls back to the DeepSeek ASR proxy."""
 
-    def __init__(self, model_name: str, device: str, compute_type: str, language: str):
+    def __init__(
+        self,
+        model_name: str,
+        device: str,
+        compute_type: str,
+        language: str,
+        wake_model_name: str = "",
+    ):
         self.model_name = model_name
+        self.wake_model_name = (wake_model_name or "").strip()
         self.device = device
         self.compute_type = compute_type
         self.language = language
         self.model = None
+        self.wake_model = None
         self.ready = False
         self.lock = threading.Lock()
         self.prewarm_event: threading.Event | None = None
         self._import_error: str | None = None
         self._checked = False
         self._warned = False
+        self._wake_unavailable = False
+
+    @staticmethod
+    def _same_model_name(left: str, right: str) -> bool:
+        if not left or not right:
+            return False
+        try:
+            if os.path.exists(left) or os.path.exists(right):
+                return os.path.normcase(os.path.abspath(left)) == os.path.normcase(
+                    os.path.abspath(right)
+                )
+        except OSError:
+            pass
+        return left.strip().lower() == right.strip().lower()
+
+    def _uses_separate_wake_model(self) -> bool:
+        return bool(self.wake_model_name) and self.wake_model_name.strip().lower() not in (
+            "same",
+            "off",
+            "none",
+        ) and not self._same_model_name(self.wake_model_name, self.model_name)
+
+    def _wake_label(self) -> str:
+        name = self.wake_model_name.replace("\\", "/")
+        if "faster-whisper-" in name:
+            return name.split("faster-whisper-", 1)[1].split("/", 1)[0]
+        base = os.path.basename(name.rstrip("/"))
+        return base or name
 
     def available(self) -> bool:
         if not self._checked:
@@ -902,10 +975,21 @@ class LocalASR:
 
     def _preload(self) -> None:
         try:
+            # Let the Miku TTS frontend finish its first CUDA warmup before
+            # loading CTranslate2 models.  Loading the main and wake models
+            # concurrently with that warmup can abort the process on Windows.
+            if self.prewarm_event is not None:
+                self.prewarm_event.wait(timeout=60.0)
             with self.lock:
                 self._ensure_model()
+                self._ensure_wake_model()
             self.ready = True
-            print(f"Local ASR ready: {self.model_name} ({self.device}, {self.compute_type})")
+            extra = ""
+            if self.wake_model is not None:
+                extra = f"; wake verify: {self._wake_label()} ({self.device}, {self.compute_type})"
+            print(
+                f"Local ASR ready: {self.model_name} ({self.device}, {self.compute_type}){extra}"
+            )
         except Exception as exc:
             print(f"Local ASR preload failed: {exc}")
 
@@ -927,6 +1011,31 @@ class LocalASR:
                 raise
         return self.model
 
+    def _ensure_wake_model(self):
+        """Load the small English-only wake verifier, or fall back to main."""
+        if not self._uses_separate_wake_model() or self._wake_unavailable:
+            return None
+        if self.wake_model is not None:
+            return self.wake_model
+        from faster_whisper import WhisperModel
+
+        try:
+            self.wake_model = WhisperModel(
+                self.wake_model_name, device=self.device, compute_type=self.compute_type
+            )
+        except Exception as exc:
+            # Never break wake verification because the helper model failed to
+            # load (missing download, GPU memory pressure, bad path): use the
+            # already loaded multilingual model from the caller instead.
+            print(
+                f"Wake ASR model unavailable ({self.wake_model_name}): {exc}; "
+                "falling back to main ASR model",
+                flush=True,
+            )
+            self._wake_unavailable = True
+            return None
+        return self.wake_model
+
     def transcribe(self, wav_bytes: bytes, wake_mode: bool = False) -> str:
         # Do not run CTranslate2 CUDA decoding concurrently with the Miku TTS
         # model's first warmup on Windows; simultaneous CUDA initialization can
@@ -937,6 +1046,8 @@ class LocalASR:
         # the model while the preload thread is still loading it.
         with self.lock:
             model = self._ensure_model()
+            wake_model = self._ensure_wake_model() if wake_mode else None
+            decode_model = wake_model if wake_model is not None else model
             self.ready = True
             # Opt-in local diagnostics: set ESP32_ASR_DEBUG_DIR to keep the
             # last few raw board clips for checking VAD/echo problems. Off by
@@ -1015,7 +1126,8 @@ class LocalASR:
             started = time.perf_counter()
 
             def decode(language_code, initial_prompt):
-                segments, info = model.transcribe(
+                extra = {"max_new_tokens": 24} if wake_mode else {}
+                segments, info = decode_model.transcribe(
                     audio,
                     language=language_code,
                     vad_filter=False,
@@ -1028,6 +1140,7 @@ class LocalASR:
                     condition_on_previous_text=False,
                     without_timestamps=True,
                     initial_prompt=initial_prompt,
+                    **extra,
                 )
                 parts = []
                 logprobs = []
@@ -1057,11 +1170,12 @@ class LocalASR:
                 return text, info, avg_logprob
 
             detected = language
-            if wake_mode and language is None:
-                # The wake phrase is English ("Hi Miku"). For auto mode,
-                # decoding it as English avoids the Japanese phonetic output
-                # ("Hi Amigo" / "はい、Miku") that the language detector
-                # sometimes picks for a short accented phrase.
+            if wake_mode:
+                # The wake phrase is English ("Hi Miku"). Forcing English
+                # avoids the Japanese phonetic output ("Hi Amigo" / "はい、
+                # Miku") that language detection sometimes picks for a short
+                # accented phrase, and is required by the English-only fast
+                # wake verifier model.
                 text, info, score = decode("en", None)
             else:
                 text, info, score = decode(language, prompt)
@@ -1366,7 +1480,15 @@ class LocalASR:
     def describe(self) -> str:
         if not self.available():
             return "deepseek (local unavailable)"
-        return f"local {self.model_name}" + ("" if self.ready else " (warming up)")
+        description = f"local {self.model_name}" + ("" if self.ready else " (warming up)")
+        if self._uses_separate_wake_model():
+            if self.wake_model is not None:
+                description += f" [wake verify: {self._wake_label()}]"
+            elif self._wake_unavailable:
+                description += " [wake verify: main fallback]"
+            else:
+                description += f" [wake verify: {self._wake_label()} warming up]"
+        return description
 
 
 def _zh_digit(digit: int) -> str:
@@ -2494,6 +2616,15 @@ def main() -> None:
         help=f"faster-whisper model name or local path (default: {DEFAULT_ASR_MODEL})",
     )
     parser.add_argument(
+        "--wake-asr-model",
+        default=DEFAULT_WAKE_ASR_MODEL,
+        help=(
+            "fast English faster-whisper model/path used only for silent wake "
+            "verification; use 'same' to reuse --asr-model "
+            f"(default: {DEFAULT_WAKE_ASR_MODEL})"
+        ),
+    )
+    parser.add_argument(
         "--asr-language",
         default="auto",
         help="ASR language code (default: auto for Chinese + Japanese; use zh/ja to force one)",
@@ -2534,7 +2665,11 @@ def main() -> None:
 
     api_key = resolve_api_key(args)
     local_asr = LocalASR(
-        args.asr_model, args.asr_device, args.asr_compute_type, args.asr_language
+        args.asr_model,
+        args.asr_device,
+        args.asr_compute_type,
+        args.asr_language,
+        wake_model_name=args.wake_asr_model,
     )
     miku_tts = MikuTTS(
         args.miku_ref,

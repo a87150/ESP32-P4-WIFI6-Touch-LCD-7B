@@ -1219,16 +1219,18 @@ void Deepseek::worker_loop()
                     TAG, "Local Hi Miku verified by ASR (score=%d/1000); recording command",
                     static_cast<int>(last_wake_score_.load() * 1000.0f)
                 );
-                wake_verify_pending_ = false;
-                wake_asr_verified_ = true;
                 /* If the verified wake clip contained only the wake phrase and
                  * no new speech arrived after it, skip the second full-ASR
                  * round trip. Waiting for ASR on the same wake word took ~2.5 s
-                 * more and made users think nothing had happened. */
+                 * more and made users think nothing had happened.
+                 *
+                 * Verification is now fast enough to finish while a normal
+                 * speaker is just starting the command, so give the turn a
+                 * short grace period before deciding it was wake-only. Without
+                 * this, the cue/recording reset could cut off the first words. */
                 const bool verify_wake_only = strip_wake_word(wake_text).empty();
-                bool command_after_verify = false;
-                if (verify_wake_only) {
-                    constexpr size_t FRAME_BYTES = 320 * sizeof(int16_t);
+                constexpr size_t FRAME_BYTES = 320 * sizeof(int16_t);
+                auto command_started_after_seed = [&]() -> bool {
                     const size_t end = pcm_length_;
                     size_t speech_frames = 0;
                     for (size_t offset = wake_preroll_seed_bytes_;
@@ -1236,12 +1238,37 @@ void Deepseek::worker_loop()
                         if (frame_rms(pcm_buffer_ + offset, FRAME_BYTES) >= SPEECH_RMS_THRESHOLD) {
                             speech_frames++;
                             if (speech_frames >= 10) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+                bool command_after_verify = false;
+                if (verify_wake_only) {
+                    command_after_verify = command_started_after_seed();
+                    if (!command_after_verify) {
+                        constexpr int64_t COMMAND_START_GRACE_US = 320 * 1000;
+                        const int64_t grace_deadline_us = esp_timer_get_time() + COMMAND_START_GRACE_US;
+                        while (running_.load() && recording_.load() && !interrupt_.load() &&
+                                (event.generation == event_generation_.load()) &&
+                                (esp_timer_get_time() < grace_deadline_us)) {
+                            vTaskDelay(pdMS_TO_TICKS(20));
+                            if (command_started_after_seed()) {
                                 command_after_verify = true;
                                 break;
                             }
                         }
+                        if (interrupt_.load() || !running_.load() ||
+                                (event.generation != event_generation_.load())) {
+                            ESP_LOGI(TAG, "Wake command grace cancelled");
+                            discard_wake_candidate();
+                            break;
+                        }
                     }
                 }
+                wake_verify_pending_ = false;
+                wake_asr_verified_ = true;
                 ESP_LOGI(
                     TAG, "Wake verify: wake_only=%d command_after=%d pcm_len=%u asr_ms=%u",
                     verify_wake_only ? 1 : 0, command_after_verify ? 1 : 0,

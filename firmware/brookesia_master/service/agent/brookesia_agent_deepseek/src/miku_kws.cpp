@@ -29,15 +29,12 @@ constexpr int kTotalFrames = 1 + (miku_kws_model::kWindowSamples - miku_kws_mode
 constexpr int kFirstFrame = kTotalFrames - miku_kws_model::kFrames;
 
 constexpr int kMelSize = miku_kws_model::kMels * miku_kws_model::kFrames;
-constexpr int kConv1Size = miku_kws_model::kConv1Out * miku_kws_model::kMels * miku_kws_model::kFrames;
 constexpr int kPool1H = miku_kws_model::kMels / 2;
 constexpr int kPool1W = miku_kws_model::kFrames / 2;
 constexpr int kPool1Size = miku_kws_model::kConv1Out * kPool1H * kPool1W;
-constexpr int kConv2Size = miku_kws_model::kConv2Out * kPool1H * kPool1W;
 constexpr int kPool2H = kPool1H / 2;
 constexpr int kPool2W = kPool1W / 2;
 constexpr int kPool2Size = miku_kws_model::kConv2Out * kPool2H * kPool2W;
-constexpr int kConv3Size = miku_kws_model::kConv3Out * kPool2H * kPool2W;
 constexpr int kPool3H = kPool2H / 2;
 constexpr int kPool3W = kPool2W / 2;
 constexpr int kPool3Size = miku_kws_model::kConv3Out * kPool3H * kPool3W;
@@ -62,7 +59,7 @@ constexpr float kStrongHitThreshold = 0.85f;
 constexpr float kMediumHitThreshold = 0.48f;
 constexpr int kMediumHitMinFrames = 12;
 constexpr float kMediumHitMinRms = 70.0f;
-constexpr uint32_t kInferencePeriodMs = 250;
+constexpr uint32_t kInferencePeriodMs = 150;
 constexpr uint32_t kRefractoryMs = 2000;
 /* The model can score near 1.0 on a digitally silent/low-level window.  The
  * real "Hi Miku" wake word on this board has a window RMS well above 100,
@@ -85,54 +82,59 @@ static_assert(miku_kws_model::kFrames == 80, "frame count changed; update the C 
 static_assert(miku_kws_model::kFft == 512, "FFT size changed; update the C runtime");
 static_assert(kPool3H == 5 && kPool3W == 10, "unexpected pooled shape");
 
-void conv2d_relu(
-    const float *in, int in_c, int in_h, int in_w, const float *weight, const float *bias, int out_c, float *out
+/* Fused 3x3 convolution + ReLU + 2x2 max pooling.
+ *
+ * The old code wrote the full-resolution conv1/conv2/conv3 feature maps to
+ * PSRAM and read them back for pooling (over 500 KB of extra traffic per
+ * inference).  Computing two output rows in a small stack buffer and pooling
+ * immediately cuts both the workspace and the memory bandwidth by roughly 5x.
+ * The loop order also keeps the spatial row walk contiguous so the compiler
+ * can vectorize the inner multiply-add. */
+void conv3x3_relu_pool2(
+    const float *in, int in_c, int in_h, int in_w,
+    const float *weight, const float *bias, int out_c, float *out
 )
-{
-    for (int oc = 0; oc < out_c; oc++) {
-        const float *kernel_base = weight + oc * in_c * 9;
-        for (int y = 0; y < in_h; y++) {
-            for (int x = 0; x < in_w; x++) {
-                float sum = bias[oc];
-                for (int ic = 0; ic < in_c; ic++) {
-                    const float *kernel = kernel_base + ic * 9;
-                    const float *plane = in + ic * in_h * in_w;
-                    for (int ky = 0; ky < 3; ky++) {
-                        const int yy = y + ky - 1;
-                        if ((yy < 0) || (yy >= in_h)) {
-                            continue;
-                        }
-                        for (int kx = 0; kx < 3; kx++) {
-                            const int xx = x + kx - 1;
-                            if ((xx < 0) || (xx >= in_w)) {
-                                continue;
-                            }
-                            sum += plane[yy * in_w + xx] * kernel[ky * 3 + kx];
-                        }
-                    }
-                }
-                out[(oc * in_h + y) * in_w + x] = (sum > 0.0f) ? sum : 0.0f;
-            }
-        }
-    }
-}
-
-void maxpool2(const float *in, int channels, int in_h, int in_w, float *out)
 {
     const int out_h = in_h / 2;
     const int out_w = in_w / 2;
-    for (int c = 0; c < channels; c++) {
-        const float *plane = in + c * in_h * in_w;
-        float *dst = out + c * out_h * out_w;
-        for (int y = 0; y < out_h; y++) {
-            for (int x = 0; x < out_w; x++) {
-                const int iy = y * 2;
-                const int ix = x * 2;
-                float v = plane[iy * in_w + ix];
-                v = std::max(v, plane[iy * in_w + ix + 1]);
-                v = std::max(v, plane[(iy + 1) * in_w + ix]);
-                v = std::max(v, plane[(iy + 1) * in_w + ix + 1]);
-                dst[y * out_w + x] = v;
+    float rows[2][miku_kws_model::kFrames];
+    for (int oc = 0; oc < out_c; oc++) {
+        const float *kernel_base = weight + oc * in_c * 9;
+        const float b = bias[oc];
+        for (int oy = 0; oy < out_h; oy++) {
+            for (int x = 0; x < in_w; x++) {
+                rows[0][x] = b;
+                rows[1][x] = b;
+            }
+            const int iy0 = oy * 2;
+            for (int ic = 0; ic < in_c; ic++) {
+                const float *plane = in + ic * in_h * in_w;
+                const float *kernel = kernel_base + ic * 9;
+                for (int ky = 0; ky < 3; ky++) {
+                    for (int py = 0; py < 2; py++) {
+                        const int sy = iy0 + py + ky - 1;
+                        if ((sy < 0) || (sy >= in_h)) {
+                            continue;
+                        }
+                        const float *src = plane + sy * in_w;
+                        float *dst = rows[py];
+                        for (int kx = 0; kx < 3; kx++) {
+                            const float w = kernel[ky * 3 + kx];
+                            const int x_start = (kx == 0) ? 1 : 0;
+                            const int x_end = (kx == 2) ? (in_w - 1) : in_w;
+                            const int src_off = kx - 1;
+                            for (int x = x_start; x < x_end; x++) {
+                                dst[x] += w * src[x + src_off];
+                            }
+                        }
+                    }
+                }
+            }
+            for (int ox = 0; ox < out_w; ox++) {
+                float v = std::max(rows[0][2 * ox], rows[0][2 * ox + 1]);
+                v = std::max(v, rows[1][2 * ox]);
+                v = std::max(v, rows[1][2 * ox + 1]);
+                out[(oc * out_h + oy) * out_w + ox] = (v > 0.0f) ? v : 0.0f;
             }
         }
     }
@@ -146,22 +148,20 @@ struct MikuKws::State {
     size_t total_written;
 
     int16_t window[miku_kws_model::kWindowSamples];
-    float mel[kMelSize];
-
-    float conv1[kConv1Size];
-    float pool1[kPool1Size];
-    float conv2[kConv2Size];
-    float pool2[kPool2Size];
-    float conv3[kConv3Size];
-    float pool3[kPool3Size];
-
-    float fft[miku_kws_model::kFft * 2];
-    float gap[miku_kws_model::kConv3Out];
-    float fc1[miku_kws_model::kFc1Out];
 
     int consecutive;
     uint8_t history;
     TickType_t last_detect_tick;
+};
+
+struct MikuKws::Workspace {
+    float mel[kMelSize];
+    float pool1[kPool1Size];
+    float pool2[kPool2Size];
+    float pool3[kPool3Size];
+    float fft[miku_kws_model::kFft * 2];
+    float gap[miku_kws_model::kConv3Out];
+    float fc1[miku_kws_model::kFc1Out];
 };
 
 MikuKws::~MikuKws()
@@ -171,19 +171,54 @@ MikuKws::~MikuKws()
 
 bool MikuKws::init_state()
 {
-    if (state_ != nullptr) {
+    if ((state_ != nullptr) && (workspace_ != nullptr)) {
         return true;
     }
-    state_ = static_cast<State *>(heap_caps_calloc(1, sizeof(State), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (state_ == nullptr) {
-        ESP_LOGE(TAG, "Failed to allocate KWS state (%u bytes)", static_cast<unsigned>(sizeof(State)));
-        return false;
+        state_ = static_cast<State *>(heap_caps_calloc(1, sizeof(State), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (state_ == nullptr) {
+            ESP_LOGE(TAG, "Failed to allocate KWS state (%u bytes)", static_cast<unsigned>(sizeof(State)));
+            return false;
+        }
+        state_->write_pos = 0;
+        state_->total_written = 0;
+        state_->consecutive = 0;
+        state_->history = 0;
+        state_->last_detect_tick = xTaskGetTickCount() - pdMS_TO_TICKS(kRefractoryMs);
     }
-    state_->write_pos = 0;
-    state_->total_written = 0;
-    state_->consecutive = 0;
-    state_->history = 0;
-    state_->last_detect_tick = xTaskGetTickCount() - pdMS_TO_TICKS(kRefractoryMs);
+    if (workspace_ == nullptr) {
+        /* Prefer internal SRAM for the hot mel/CNN workspace.  Fall back to
+         * PSRAM if the UI/WiFi heaps have fragmented the internal pool. */
+        const size_t internal_free_before =
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t internal_largest_before =
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        workspace_ = static_cast<Workspace *>(
+                         heap_caps_calloc(1, sizeof(Workspace), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+                     );
+        if (workspace_ != nullptr) {
+            ESP_LOGI(
+                TAG,
+                "Workspace %u bytes allocated in internal RAM (free %u -> %u, largest %u)",
+                static_cast<unsigned>(sizeof(Workspace)),
+                static_cast<unsigned>(internal_free_before),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                static_cast<unsigned>(internal_largest_before)
+            );
+        } else {
+            workspace_ = static_cast<Workspace *>(
+                             heap_caps_calloc(1, sizeof(Workspace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                         );
+            if (workspace_ != nullptr) {
+                ESP_LOGW(TAG, "Workspace %u bytes fell back to PSRAM", static_cast<unsigned>(sizeof(Workspace)));
+            }
+        }
+        if (workspace_ == nullptr) {
+            ESP_LOGE(TAG, "Failed to allocate KWS workspace (%u bytes)", static_cast<unsigned>(sizeof(Workspace)));
+            release_state();
+            return false;
+        }
+    }
     return true;
 }
 
@@ -192,6 +227,10 @@ void MikuKws::release_state()
     if (state_ != nullptr) {
         heap_caps_free(state_);
         state_ = nullptr;
+    }
+    if (workspace_ != nullptr) {
+        heap_caps_free(workspace_);
+        workspace_ = nullptr;
     }
 }
 
@@ -240,10 +279,11 @@ void MikuKws::stop()
     }
     bool exited = false;
     if ((stopped_sem_ != nullptr) && (task_ != nullptr)) {
-        /* The task checks running_ every 200 ms, gives the semaphore, and
-         * deletes itself.  Two seconds covers a slow inference plus scheduling.
-         * Never call vTaskDelete on the handle after the task has exited: the
-         * handle is stale and a task function that merely returns can fault. */
+        /* The task checks running_ between inference windows, gives the
+         * semaphore, and deletes itself.  Two seconds covers a slow inference
+         * plus scheduling.  Never call vTaskDelete on the handle after the task
+         * has exited: the handle is stale and a task function that merely
+         * returns can fault. */
         exited = (xSemaphoreTake(stopped_sem_, pdMS_TO_TICKS(2000)) == pdTRUE);
     }
     if ((task_ != nullptr) && !exited) {
@@ -327,17 +367,34 @@ void MikuKws::task_loop()
     int log_counter = 0;
     int low_energy_counter = 0;
     size_t last_total_written = 0;
+    int mel_begin[miku_kws_model::kMels];
+    int mel_end[miku_kws_model::kMels];
+    for (int m = 0; m < miku_kws_model::kMels; m++) {
+        const float *filter = &miku_kws_model::kMelFilters[m * kFftBins];
+        int begin = -1;
+        int end = 0;
+        for (int k = 0; k < kFftBins; k++) {
+            if (filter[k] > 0.0f) {
+                if (begin < 0) {
+                    begin = k;
+                }
+                end = k + 1;
+            }
+        }
+        mel_begin[m] = (begin < 0) ? 0 : begin;
+        mel_end[m] = (begin < 0) ? 0 : end;
+    }
     while (running_.load()) {
-        /* Only a dedicated barge-in threshold needs the slower cadence. The
-         * normal standby threshold is now 0.85 to reject room noise, but it
-         * must still be scored every 250 ms so a real "Hi Miku" produces two
-         * overlapping hits quickly. */
+        /* Score the 1 s window on a 150 ms cadence.  If a fused CNN pass
+         * overruns the period it starts the next window back-to-back so the
+         * wake-to-candidate delay stays bounded by one inference (~0.36 s
+         * measured, down from ~0.71 s with the old full-map PSRAM path). */
         const bool barge_in = threshold_.load(std::memory_order_relaxed) >= 0.99f;
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(barge_in ? 400 : kInferencePeriodMs));
         if (!running_.load()) {
             break;
         }
-        if (state_ == nullptr) {
+        if ((state_ == nullptr) || (workspace_ == nullptr)) {
             break;
         }
 
@@ -379,13 +436,14 @@ void MikuKws::task_loop()
         }
         last_total_written = total_written;
 
-        double window_sum_sq = 0.0;
+        int64_t window_sum_sq = 0;
         for (int i = 0; i < miku_kws_model::kWindowSamples; i++) {
-            const double sample = static_cast<double>(state_->window[i]);
-            window_sum_sq += sample * sample;
+            const int32_t sample = state_->window[i];
+            window_sum_sq += static_cast<int64_t>(sample) * sample;
         }
-        const float window_rms = static_cast<float>(
-                                     sqrt(window_sum_sq / static_cast<double>(miku_kws_model::kWindowSamples))
+        const float window_rms = sqrtf(
+                                     static_cast<float>(window_sum_sq) /
+                                     static_cast<float>(miku_kws_model::kWindowSamples)
                                  );
         if (window_rms < kMinWindowRms) {
             state_->history = static_cast<uint8_t>((state_->history << 1) & kHistoryMask);
@@ -403,13 +461,14 @@ void MikuKws::task_loop()
         int speech_frames = 0;
         for (int f = 0; f < miku_kws_model::kFrames; f++) {
             const int start = (kFirstFrame + f) * miku_kws_model::kHop;
-            double frame_sum_sq = 0.0;
+            int64_t frame_sum_sq = 0;
             for (int n = 0; n < miku_kws_model::kWin; n++) {
-                const double sample = static_cast<double>(state_->window[start + n]);
-                frame_sum_sq += sample * sample;
+                const int32_t sample = state_->window[start + n];
+                frame_sum_sq += static_cast<int64_t>(sample) * sample;
             }
-            const float frame_rms = static_cast<float>(
-                                        sqrt(frame_sum_sq / static_cast<double>(miku_kws_model::kWin))
+            const float frame_rms = sqrtf(
+                                        static_cast<float>(frame_sum_sq) /
+                                        static_cast<float>(miku_kws_model::kWin)
                                     );
             if (frame_rms >= kMinSpeechFrameRms) {
                 speech_frames++;
@@ -423,6 +482,7 @@ void MikuKws::task_loop()
 
         const uint32_t inference_seq = reset_seq_.load(std::memory_order_relaxed);
 
+        Workspace *ws = workspace_;
         /* Log-mel features.  Frame selection matches train_miku_kws.py. */
         float dc = 0.0f;
         for (int i = 0; i < miku_kws_model::kWindowSamples; i++) {
@@ -433,38 +493,32 @@ void MikuKws::task_loop()
             const int start = (kFirstFrame + f) * miku_kws_model::kHop;
             for (int n = 0; n < miku_kws_model::kWin; n++) {
                 const float sample = (static_cast<float>(state_->window[start + n]) - dc) / 32768.0f;
-                state_->fft[2 * n] = sample * miku_kws_model::kHannWindow[n];
-                state_->fft[2 * n + 1] = 0.0f;
+                ws->fft[2 * n] = sample * miku_kws_model::kHannWindow[n];
+                ws->fft[2 * n + 1] = 0.0f;
             }
             for (int n = miku_kws_model::kWin; n < miku_kws_model::kFft; n++) {
-                state_->fft[2 * n] = 0.0f;
-                state_->fft[2 * n + 1] = 0.0f;
+                ws->fft[2 * n] = 0.0f;
+                ws->fft[2 * n + 1] = 0.0f;
             }
-            dsps_fft2r_fc32(state_->fft, miku_kws_model::kFft);
-            dsps_bit_rev_fc32(state_->fft, miku_kws_model::kFft);
+            dsps_fft2r_fc32(ws->fft, miku_kws_model::kFft);
+            dsps_bit_rev_fc32(ws->fft, miku_kws_model::kFft);
 
             for (int m = 0; m < miku_kws_model::kMels; m++) {
                 const float *filter = &miku_kws_model::kMelFilters[m * kFftBins];
                 float sum = 0.0f;
-                for (int k = 0; k < kFftBins; k++) {
-                    const float re = state_->fft[2 * k];
-                    const float im = state_->fft[2 * k + 1];
+                for (int k = mel_begin[m]; k < mel_end[m]; k++) {
+                    const float re = ws->fft[2 * k];
+                    const float im = ws->fft[2 * k + 1];
                     sum += (re * re + im * im) * filter[k];
                 }
-                state_->mel[m * miku_kws_model::kFrames + f] = logf(sum + 1e-6f);
-            }
-            /* The naive DSP pass is long enough to starve the idle task (and
-             * trip the task watchdog) if it runs uninterrupted. Yield a tick
-             * every 20 frames so the watchdog and UI keep running. */
-            if (((f + 1) % 20) == 0) {
-                vTaskDelay(1);
+                ws->mel[m * miku_kws_model::kFrames + f] = logf(sum + 1e-6f);
             }
         }
 
         float sum = 0.0f;
         float sum_sq = 0.0f;
         for (int i = 0; i < kMelSize; i++) {
-            const float v = state_->mel[i];
+            const float v = ws->mel[i];
             sum += v;
             sum_sq += v * v;
         }
@@ -472,48 +526,40 @@ void MikuKws::task_loop()
         const float variance = std::max(0.0f, sum_sq / kMelSize - mean * mean);
         const float inv_std = 1.0f / (sqrtf(variance) + 1e-5f);
         for (int i = 0; i < kMelSize; i++) {
-            state_->mel[i] = (state_->mel[i] - mean) * inv_std;
+            ws->mel[i] = (ws->mel[i] - mean) * inv_std;
         }
 
-        conv2d_relu(
-            state_->mel, miku_kws_model::kConv1In, miku_kws_model::kMels, miku_kws_model::kFrames,
-            miku_kws_model::kConv1W, miku_kws_model::kConv1B, miku_kws_model::kConv1Out, state_->conv1
+        conv3x3_relu_pool2(
+            ws->mel, miku_kws_model::kConv1In, miku_kws_model::kMels, miku_kws_model::kFrames,
+            miku_kws_model::kConv1W, miku_kws_model::kConv1B, miku_kws_model::kConv1Out, ws->pool1
         );
-        maxpool2(state_->conv1, miku_kws_model::kConv1Out, miku_kws_model::kMels, miku_kws_model::kFrames, state_->pool1);
-        vTaskDelay(1);
-
-        conv2d_relu(
-            state_->pool1, miku_kws_model::kConv1Out, kPool1H, kPool1W, miku_kws_model::kConv2W,
-            miku_kws_model::kConv2B, miku_kws_model::kConv2Out, state_->conv2
+        conv3x3_relu_pool2(
+            ws->pool1, miku_kws_model::kConv1Out, kPool1H, kPool1W, miku_kws_model::kConv2W,
+            miku_kws_model::kConv2B, miku_kws_model::kConv2Out, ws->pool2
         );
-        maxpool2(state_->conv2, miku_kws_model::kConv2Out, kPool1H, kPool1W, state_->pool2);
-        vTaskDelay(1);
-
-        conv2d_relu(
-            state_->pool2, miku_kws_model::kConv2Out, kPool2H, kPool2W, miku_kws_model::kConv3W,
-            miku_kws_model::kConv3B, miku_kws_model::kConv3Out, state_->conv3
+        conv3x3_relu_pool2(
+            ws->pool2, miku_kws_model::kConv2Out, kPool2H, kPool2W, miku_kws_model::kConv3W,
+            miku_kws_model::kConv3B, miku_kws_model::kConv3Out, ws->pool3
         );
-        maxpool2(state_->conv3, miku_kws_model::kConv3Out, kPool2H, kPool2W, state_->pool3);
-        vTaskDelay(1);
 
         constexpr int kGapSize = kPool3H * kPool3W;
         for (int c = 0; c < miku_kws_model::kConv3Out; c++) {
             float acc = 0.0f;
             for (int i = 0; i < kGapSize; i++) {
-                acc += state_->pool3[c * kGapSize + i];
+                acc += ws->pool3[c * kGapSize + i];
             }
-            state_->gap[c] = acc / kGapSize;
+            ws->gap[c] = acc / kGapSize;
         }
         for (int o = 0; o < miku_kws_model::kFc1Out; o++) {
             float acc = miku_kws_model::kFc1B[o];
             for (int i = 0; i < miku_kws_model::kFc1In; i++) {
-                acc += state_->gap[i] * miku_kws_model::kFc1W[o * miku_kws_model::kFc1In + i];
+                acc += ws->gap[i] * miku_kws_model::kFc1W[o * miku_kws_model::kFc1In + i];
             }
-            state_->fc1[o] = (acc > 0.0f) ? acc : 0.0f;
+            ws->fc1[o] = (acc > 0.0f) ? acc : 0.0f;
         }
         float logit = miku_kws_model::kFc2B[0];
         for (int i = 0; i < miku_kws_model::kFc1Out; i++) {
-            logit += state_->fc1[i] * miku_kws_model::kFc2W[i];
+            logit += ws->fc1[i] * miku_kws_model::kFc2W[i];
         }
         const float score = 1.0f / (1.0f + expf(-logit));
         last_score_.store(score, std::memory_order_relaxed);
@@ -567,7 +613,6 @@ void MikuKws::task_loop()
         if ((++log_counter % 5) == 0) {
             ESP_LOGD(TAG, "score %.3f", score);
         }
-        vTaskDelay(1);
     }
     if (stopped_sem_ != nullptr) {
         xSemaphoreGive(stopped_sem_);

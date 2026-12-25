@@ -21,10 +21,10 @@ namespace esp_brookesia::agent {
  *
  * The AFE is configured in direct mode (AEC/NS/VAD/AGC, no WakeNet) and feeds
  * continuous 16 kHz mono PCM.  This class keeps the last second in a ring
- * buffer, runs a tiny log-mel CNN every 200 ms on a dedicated task, and sets a
- * detection flag when two consecutive windows are confident.  The agent polls
- * `take_detection()` from its audio callback, so no work is done on the AFE
- * task beyond a short ring-buffer copy.
+ * buffer, runs a tiny log-mel CNN on a dedicated task, and sets a detection
+ * flag when the window is confident.  The agent polls `take_detection()` from
+ * its audio callback, so no work is done on the AFE task beyond a short
+ * ring-buffer copy.
  */
 class MikuKws {
 public:
@@ -85,6 +85,7 @@ public:
 
 private:
     struct State;
+    struct Workspace;
 
     static void task_entry(void *arg);
     void task_loop();
@@ -92,6 +93,9 @@ private:
     void release_state();
 
     State *state_ = nullptr;
+    /* Hot mel/CNN buffers are kept separate from the PSRAM ring/window so
+     * they can use fast internal SRAM when the heap allows it. */
+    Workspace *workspace_ = nullptr;
     TaskHandle_t task_ = nullptr;
     SemaphoreHandle_t stopped_sem_ = nullptr;
     std::atomic<bool> running_{false};
