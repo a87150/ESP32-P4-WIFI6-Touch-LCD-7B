@@ -1,12 +1,66 @@
 # ChangeLog
 
-## Unreleased
+## v0.8.11 - 2026-12-02
+
+### Bug Fixes:
+
+- fix(gui): cast the `LVGL_PROBE` object count to `unsigned` before varargs formatting so the counting allocator probe builds on RV32 (ESP32-P4 / ESP32-S31) under `-Werror=format` without breaking host/x86-64 output.
+
+## v0.8.10 - 2026-11-23
 
 ### Enhancements:
 
-- feat(style): adapt LVGL style application for sparse Style fields from `brookesia_gui_interface`.
-- feat(props): skip redundant common transform defaults when applying local LVGL transform props.
+- feat(runtime): expose callback access to the LVGL object backing a GUI view through `get_native_object`.
 
+### Bug Fixes:
+
+- fix(deps): require GUI Interface `>=0.8.8,<0.9`.
+
+## v0.8.9 - 2026-11-04
+
+### Enhancements:
+
+- perf(image): consult the document's asset bundle before reading an image file, which removes one
+  open per image when the bundle carries media.
+
+### Bug Fixes:
+
+- fix(deps): require GUI Interface `>=0.8.7,<0.9` and lib_utils `>=0.8.4,<0.9`, which are the first
+  versions that provide `asset_source.hpp` and `can_read_local_files()`.
+- fix(image): key the decoded-image cache by the current bundle-read scope, so a document that
+  is reading source files does not reuse another document's bundle bytes for the same path.
+- fix(keyboard): retain each key image while the document read scope is active. The draw callback
+  runs after that scope ends, and a path-only lookup would miss bytes preloaded through a bundle.
+
+## v0.8.8 - 2026-10-29
+
+### Enhancements:
+
+- perf(image): read image files directly instead of through the storage service when the caller can
+  touch the filesystem, cutting the image part of a screen build by 60-65% (keyboard_input
+  136 -> 51 ms, settings_home 60 -> 21 ms on esp32_p4x_function_ev).
+- perf(layout): skip the relative-placement scan when no record uses relative placement. Every
+  property/style/layout/placement apply ends in that scan, so resident screens used to turn a
+  constant-cost write into an O(records) one (-60% `flush_apply_ms` with keep-alive enabled).
+
+## v0.8.7 - 2026-10-27
+
+### Enhancements:
+
+- feat(display): add per-source frame / flush / dropped counters and font-load timing, compiled out behind `BROOKESIA_GUI_LVGL_ENABLE_PERF_PROBE` (default n) so shipped builds pay nothing.
+
+### Bug Fixes:
+
+- fix(display): count a frame once per refresh so FPS is not doubled on TEAR_AVOID_MODE_NONE.
+- fix(render): avoid full-screen/layer invalidation from `process_timers()` when the ESP LVGL adapter owns timer processing.
+
+## v0.8.6 - 2026-10-27
+
+### Bug Fixes:
+
+- fix(render): avoid flicker during deferred screen builds and refresh relative placement when a screen is mounted.
+- fix(props): reset transforms when local transform properties are removed.
+- fix(deps): require GUI Interface `>=0.8.3,<0.9`.
 ## v0.8.5 - 2026-09-17
 
 ### Bug Fixes:

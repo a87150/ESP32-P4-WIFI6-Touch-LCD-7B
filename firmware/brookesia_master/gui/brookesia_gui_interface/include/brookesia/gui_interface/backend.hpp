@@ -73,6 +73,7 @@ enum class PropsApplyMask : uint64_t {
     KeyboardConfig = 1ULL << 31,
     ImageRecolor = 1ULL << 32,
     FrameViewConfig = 1ULL << 33,
+    CommonClickArea = 1ULL << 34,
     All = 0xFFFFFFFFFFFFFFFFULL,
 };
 
@@ -213,6 +214,11 @@ public:
     virtual void apply_placement(
         BackendHandle handle, const Placement &placement, PlacementApplyMask mask = PlacementApplyMask::All
     ) = 0;
+    /**
+     * Apply resolved styles from a call-scoped snapshot.
+     *
+     * Implementations must copy any values needed after this function returns.
+     */
     virtual void apply_style(
         BackendHandle handle, const ResolvedStyle &style, StyleApplyMask mask = StyleApplyMask::All
     ) = 0;
@@ -223,8 +229,20 @@ public:
         const Animation &animation,
         std::function<void()> completed_handler = {}) = 0;
     virtual void bind_events(BackendHandle handle, const std::vector<EventBinding> &events) = 0;
+    // Milliseconds since the last user input. UINT32_MAX means this backend cannot report it,
+    // which must not be confused with 0 (input arrived in the current tick). Idle prewarm treats
+    // only a reported idle time below its threshold as "the user is active".
+    virtual uint32_t get_input_idle_ms() const
+    {
+        return UINT32_MAX;
+    }
     virtual std::vector<GuiDisplayInfo> list_displays() const = 0;
     virtual std::vector<GuiLayer> list_layers() const = 0;
+    virtual void *get_native_object(BackendHandle handle)
+    {
+        (void)handle;
+        return nullptr;
+    }
     virtual bool mount_screen(BackendHandle handle, const MountTarget &target) = 0;
     virtual bool unmount_screen(BackendHandle handle) = 0;
     virtual bool register_font_resource(const RuntimeFontResource &resource) = 0;

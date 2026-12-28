@@ -7,6 +7,7 @@
 #include "brookesia/gui_lvgl/backend.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "brookesia/service_manager/service/manager.hpp"
 #include "port/private/multi_touch_pointer.hpp"
 #include "port/private/threading.hpp"
+#include "private/types.hpp"
 #include "private/utils.hpp"
 
 namespace esp_brookesia::gui::lvgl {
@@ -45,7 +47,10 @@ size_t bytes_per_pixel(PixelFormat pixel_format)
 esp_lv_adapter_tear_avoid_mode_t select_tear_avoid_mode(uint8_t frame_buffer_count)
 {
     if (frame_buffer_count >= TRIPLE_FRAME_BUFFER_COUNT) {
-        return ESP_LV_ADAPTER_TEAR_AVOID_MODE_TRIPLE_PARTIAL;
+        /* Final board configuration: full-frame triple buffering (no TE wait,
+         * no partial rotation path). The LVGL draw buffer is sized to the full
+         * output height by BROOKESIA_GUI_LVGL_DISPLAY_SOURCE_BUFFER_HEIGHT. */
+        return ESP_LV_ADAPTER_TEAR_AVOID_MODE_TRIPLE_FULL;
     }
     if (frame_buffer_count == DOUBLE_FRAME_BUFFER_COUNT) {
         return ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_DIRECT;
@@ -120,12 +125,56 @@ public:
         return output_height_;
     }
 
+    // v1.8 section 3.2 counters. Compiled out unless the perf probe is enabled, so a
+    // shipped product carries neither the state nor the per-frame increments; the
+    // accessors stay declared and report zero.
+    uint64_t frame_count() const
+    {
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+        return frame_count_.load(std::memory_order_relaxed);
+#else
+        return 0;
+#endif
+    }
+
+    uint64_t dropped_frame_count() const
+    {
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+        return dropped_frame_count_.load(std::memory_order_relaxed);
+#else
+        return 0;
+#endif
+    }
+
+    uint64_t flush_count() const
+    {
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+        return flush_count_.load(std::memory_order_relaxed);
+#else
+        return 0;
+#endif
+    }
+
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+    // Frames completed, i.e. LVGL flush callbacks accepted by submit_frame. Not the
+    // panel's physical refresh rate: with a static UI LVGL stops redrawing entirely, so
+    // this counts work actually done and is the numerator the v1.8 FPS metric needs.
+    std::atomic<uint64_t> frame_count_{0};
+    // Partial-buffer writes the tearing path performs per refresh cycle. Kept beside
+    // frame_count_ because frame_time and flush_apply analysis needs the write count.
+    std::atomic<uint64_t> flush_count_{0};
+    // Frames the display service refused because this source was not active. Kept apart
+    // from frame_count_ so a zero rate can be told apart from a fully dropped one.
+    std::atomic<uint64_t> dropped_frame_count_{0};
+#endif
 private:
     bool acquire_hal_interfaces();
     bool bind_display_service();
     bool select_output(std::string_view preferred_output_name);
     bool register_display_source(const DisplaySourceConfig &config);
     bool start_lvgl_adapter(const DisplaySourceConfig &config);
+    void release_display_runtime();
+    void abort_start();
     bool register_panel_event_bridge();
     bool unregister_panel_event_bridge();
     esp_err_t submit_frame(int x_start, int y_start, int x_end, int y_end, const void *data);
@@ -144,6 +193,10 @@ private:
     PixelFormat pixel_format_ = PixelFormat::Max;
 
     bool started_ = false;
+    // Set only after this start() call initializes the adapter, and cleared once
+    // that call commits. A failed attempt deinits this adapter; an adapter left
+    // running by an earlier stop() is not touched.
+    bool adapter_init_pending_rollback_ = false;
     lv_display_t *display_ = nullptr;
     MultiTouchPointerManager pointer_inputs_;
     std::string output_name_;
@@ -214,6 +267,23 @@ uint32_t DisplaySource::height() const
     return impl_->height();
 }
 
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+uint64_t DisplaySource::frame_count() const
+{
+    return impl_->frame_count();
+}
+
+uint64_t DisplaySource::dropped_frame_count() const
+{
+    return impl_->dropped_frame_count();
+}
+
+uint64_t DisplaySource::flush_count() const
+{
+    return impl_->flush_count();
+}
+#endif
+
 bool DisplaySourceImpl::start(const DisplaySourceConfig &config)
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
@@ -222,6 +292,13 @@ bool DisplaySourceImpl::start(const DisplaySourceConfig &config)
         return true;
     }
 
+    bool committed = false;
+    lib_utils::FunctionGuard rollback([this, &committed]() {
+        if (!committed) {
+            abort_start();
+        }
+    });
+
     config_ = config;
     BROOKESIA_CHECK_FALSE_RETURN(acquire_hal_interfaces(), false, "Failed to acquire display HAL interfaces");
     BROOKESIA_CHECK_FALSE_RETURN(bind_display_service(), false, "Failed to bind Display service");
@@ -229,11 +306,13 @@ bool DisplaySourceImpl::start(const DisplaySourceConfig &config)
     BROOKESIA_CHECK_FALSE_RETURN(register_display_source(config), false, "Failed to register LVGL Display source");
     BROOKESIA_CHECK_FALSE_RETURN(start_lvgl_adapter(config), false, "Failed to start LVGL adapter Display source");
 
+    committed = true;
+    adapter_init_pending_rollback_ = false;
     started_ = true;
     return true;
 }
 
-void DisplaySourceImpl::stop()
+void DisplaySourceImpl::release_display_runtime()
 {
     source_state_connection_.disconnect();
     (void)unregister_panel_event_bridge();
@@ -249,7 +328,34 @@ void DisplaySourceImpl::stop()
         (void)esp_lv_adapter_unregister_display(display_);
         display_ = nullptr;
     }
+    // Unregister has returned, so the delete events are finished. Drain here as
+    // well as from the adapter timer; stop must not leave the queue behind.
+    if (is_timer_managed_by_port()) {
+        lock_thread();
+        drain_widget_lifetimes();
+        unlock_thread();
+    }
     release_display_service();
+}
+
+void DisplaySourceImpl::abort_start()
+{
+    const bool deinit_adapter = adapter_init_pending_rollback_;
+    adapter_init_pending_rollback_ = false;
+    release_display_runtime();
+    // esp_lv_adapter_init() is not idempotent. A failed attempt has to undo the
+    // adapter it started, or the next start() gets ESP_ERR_INVALID_STATE.
+    if (deinit_adapter && esp_lv_adapter_is_initialized()) {
+        lock_thread();
+        forget_widget_lifetime_drain_timer();
+        unlock_thread();
+        (void)esp_lv_adapter_deinit();
+    }
+}
+
+void DisplaySourceImpl::stop()
+{
+    release_display_runtime();
     started_ = false;
 }
 
@@ -359,6 +465,7 @@ bool DisplaySourceImpl::start_lvgl_adapter(const DisplaySourceConfig &config)
     adapter_config.task_max_delay_ms = config.task_max_delay_ms;
     adapter_config.stack_in_psram = config.stack_in_psram;
     BROOKESIA_CHECK_ESP_ERR_RETURN(esp_lv_adapter_init(&adapter_config), false, "Failed to initialize LVGL adapter");
+    adapter_init_pending_rollback_ = true;
 
     hal::display::PanelIface::DriverSpecific panel_specific;
     BROOKESIA_CHECK_FALSE_RETURN(
@@ -472,6 +579,27 @@ bool DisplaySourceImpl::start_lvgl_adapter(const DisplaySourceConfig &config)
                                 reinterpret_cast<void *>(static_cast<std::uintptr_t>(rounder_data)));
     }
 
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+    // Frame accounting must hook LVGL's display events, not the custom draw callback.
+    // On this panel (MIPI DSI, TRIPLE_PARTIAL) the adapter's flush path copies pixels
+    // with its own blit helpers and never calls custom_draw_bitmap, so a counter placed
+    // there stayed at zero while the panel kept refreshing. REFR_READY fires once per
+    // completed refresh cycle -- the refresh loop rate section 3.2 defines as FPS --
+    // whereas FLUSH_FINISH fires per partial buffer write on this tearing mode.
+    lv_display_add_event_cb(display_, [](lv_event_t *event) {
+        auto *self = static_cast<DisplaySourceImpl *>(lv_event_get_user_data(event));
+        if (self != nullptr) {
+            self->frame_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }, LV_EVENT_REFR_READY, this);
+    lv_display_add_event_cb(display_, [](lv_event_t *event) {
+        auto *self = static_cast<DisplaySourceImpl *>(lv_event_get_user_data(event));
+        if (self != nullptr) {
+            self->flush_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }, LV_EVENT_FLUSH_FINISH, this);
+#endif
+
     const auto input_count = MultiTouchPointerManager::resolve_input_count(output_name_);
     BROOKESIA_CHECK_FALSE_RETURN(
         pointer_inputs_.start(display_, nullptr, output_name_, input_count), false,
@@ -514,6 +642,16 @@ bool DisplaySourceImpl::start_lvgl_adapter(const DisplaySourceConfig &config)
     );
 
     BROOKESIA_CHECK_ESP_ERR_RETURN(esp_lv_adapter_start(), false, "Failed to start LVGL adapter");
+
+    // The adapter task only calls lv_timer_handler(). This timer is that loop's
+    // drain. super does not poll System::process_timers(), and a native delete
+    // must not allocate a timer of its own. Failure returns to start(), which
+    // releases this attempt's display, inputs, and adapter.
+    bool lifetime_drain_ready = false;
+    lock_thread();
+    lifetime_drain_ready = ensure_widget_lifetime_drain_timer();
+    unlock_thread();
+    BROOKESIA_CHECK_FALSE_RETURN(lifetime_drain_ready, false, "Failed to arm the LVGL widget lifetime drain");
 
     return true;
 }
@@ -625,6 +763,14 @@ esp_err_t DisplaySourceImpl::draw_bitmap_callback(
     BROOKESIA_CHECK_NULL_RETURN(self, ESP_ERR_INVALID_ARG, "LVGL Display source callback context is null");
 
     auto ret = self->submit_frame(x_start, y_start, x_end, y_end, color_map);
+#if BROOKESIA_GUI_LVGL_PERF_PROBE
+    // frame_count_ is counted once per refresh in the REFR_READY handler above. This
+    // callback is used by the TEAR_AVOID_MODE_NONE path, where REFR_READY also fires,
+    // so counting here too would double the rate.
+    if (ret == ESP_ERR_NOT_ALLOWED) {
+        self->dropped_frame_count_.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     if (ret == ESP_ERR_NOT_ALLOWED) {
         BROOKESIA_LOGD("LVGL Display frame dropped because source is not active");
     }

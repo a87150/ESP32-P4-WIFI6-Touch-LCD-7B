@@ -1,6 +1,16 @@
 # ChangeLog
 
-## Unreleased
+## v0.8.7 - 2026-11-10
+
+### Enhancements:
+
+- feat(audio): expose idle-only playback admission through the Audio helper.
+
+### Bug Fixes:
+
+- fix(storage): omit stored values from deserialization error logs.
+
+## v0.8.6 - 2026-10-27
 
 ### Enhancements:
 

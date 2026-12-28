@@ -75,23 +75,23 @@ void on_arc_gradient_draw_task_added(lv_event_t *event)
 
 std::optional<Record::ArcGradientRecord> make_arc_gradient_record(const Style &style)
 {
-    if (!style.arc_gradient_color().has_value()) {
+    if (!style.arc_gradient_color.has_value()) {
         return std::nullopt;
     }
-    auto end_color = parse_color(*style.arc_gradient_color());
+    auto end_color = parse_color(*style.arc_gradient_color);
     if (!end_color.has_value()) {
         return std::nullopt;
     }
 
     std::optional<uint32_t> start_color;
-    if (style.arc_color().has_value()) {
-        start_color = parse_color(*style.arc_color());
+    if (style.arc_color.has_value()) {
+        start_color = parse_color(*style.arc_color);
     }
-    if (!start_color.has_value() && style.line_color().has_value()) {
-        start_color = parse_color(*style.line_color());
+    if (!start_color.has_value() && style.line_color.has_value()) {
+        start_color = parse_color(*style.line_color);
     }
-    if (!start_color.has_value() && style.bg_color().has_value()) {
-        start_color = parse_color(*style.bg_color());
+    if (!start_color.has_value() && style.bg_color.has_value()) {
+        start_color = parse_color(*style.bg_color);
     }
     if (!start_color.has_value()) {
         return std::nullopt;
@@ -101,7 +101,7 @@ std::optional<Record::ArcGradientRecord> make_arc_gradient_record(const Style &s
         .enabled = true,
         .start_color = *start_color,
         .end_color = *end_color,
-        .segments = style.arc_gradient_segments().value_or(32),
+        .segments = style.arc_gradient_segments.value_or(32),
     };
 }
 
@@ -148,3 +148,25 @@ void apply_arc_gradient(BackendImpl &impl, Record &record, const ResolvedStyle &
     lv_obj_add_flag(record.object, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
 }
 }
+
+namespace esp_brookesia::gui::lvgl {
+
+void detach_arc_gradient_callback(Record &record)
+{
+    auto *style_extras = record.style_extras_payload.get();
+    if (style_extras == nullptr || !style_extras->arc_gradient_event_registered ||
+            style_extras->arc_gradient_context == nullptr || record.object == nullptr ||
+            !lv_obj_is_valid(record.object)) {
+        return;
+    }
+
+    lv_obj_remove_event_cb_with_user_data(
+        record.object,
+        &style_detail::on_arc_gradient_draw_task_added,
+        style_extras->arc_gradient_context.get()
+    );
+    style_extras->arc_gradient_event_registered = false;
+    lv_obj_remove_flag(record.object, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+}
+
+} // namespace esp_brookesia::gui::lvgl

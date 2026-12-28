@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -264,7 +265,7 @@ static void release_placement_cache_entry(BackendImpl &impl, PlacementCacheEntry
     }
 }
 
-static PlacementCacheEntry *replace_record_placement(
+static PlacementCacheEntry *replace_record_placement_impl(
     BackendImpl &impl, Record &record, const Placement &placement)
 {
     auto *old_entry = record.placement_cache_entry;
@@ -303,6 +304,22 @@ static PlacementCacheEntry *replace_record_placement(
     impl.placement_cache.push_back(std::move(new_entry));
     record.placement_cache_entry = result;
     release_placement_cache_entry(impl, old_entry);
+    return result;
+}
+
+static PlacementCacheEntry *replace_record_placement(
+    BackendImpl &impl, Record &record, const Placement &placement)
+{
+    const bool was_relative = get_record_placement(record).mode == PlacementMode::Relative;
+    auto *result = replace_record_placement_impl(impl, record, placement);
+    const bool is_relative = get_record_placement(record).mode == PlacementMode::Relative;
+    if (was_relative != is_relative) {
+        if (is_relative) {
+            ++impl.relative_placement_record_count;
+        } else if (impl.relative_placement_record_count > 0) {
+            --impl.relative_placement_record_count;
+        }
+    }
     return result;
 }
 
@@ -361,6 +378,37 @@ static void apply_flex_layout(Record &record, const Layout &layout, LayoutApplyM
     }
 }
 
+// Returns false when the lifetime or the new arrays are unavailable. A previous copy, if
+// any, stays installed. LVGL must not be given the record vector: destroy_node frees it
+// while a reparented widget can still resolve these addresses.
+bool publish_grid_tracks(Record &record)
+{
+    auto &grid = *record.grid_payload;
+    if (record.lifetime == nullptr || record.object == nullptr || grid.columns.empty() || grid.rows.empty()) {
+        return false;
+    }
+    const auto column_bytes = grid.columns.size() * sizeof(int32_t);
+    const auto row_bytes = grid.rows.size() * sizeof(int32_t);
+    auto *columns = static_cast<int32_t *>(lv_malloc(column_bytes));
+    auto *rows = static_cast<int32_t *>(lv_malloc(row_bytes));
+    if (columns == nullptr || rows == nullptr) {
+        lv_free(columns);
+        lv_free(rows);
+        return false;
+    }
+    std::memcpy(columns, grid.columns.data(), column_bytes);
+    std::memcpy(rows, grid.rows.data(), row_bytes);
+
+    auto *previous_columns = record.lifetime->grid_columns;
+    auto *previous_rows = record.lifetime->grid_rows;
+    record.lifetime->grid_columns = columns;
+    record.lifetime->grid_rows = rows;
+    lv_obj_set_grid_dsc_array(record.object, columns, rows);
+    lv_free(previous_columns);
+    lv_free(previous_rows);
+    return true;
+}
+
 static void apply_grid_tracks(Record &record, const Layout &layout)
 {
     if (record.grid_payload == nullptr) {
@@ -377,7 +425,9 @@ static void apply_grid_tracks(Record &record, const Layout &layout)
     }
     grid.columns.push_back(LV_GRID_TEMPLATE_LAST);
     grid.rows.push_back(LV_GRID_TEMPLATE_LAST);
-    lv_obj_set_grid_dsc_array(record.object, grid.columns.data(), grid.rows.data());
+    if (!publish_grid_tracks(record)) {
+        return;
+    }
 }
 
 static void apply_grid_layout(Record &record, const Layout &layout, LayoutApplyMask mask)
@@ -509,6 +559,9 @@ const Placement &get_record_placement(const Record &record)
 
 void release_record_placement(BackendImpl &impl, Record &record)
 {
+    if (get_record_placement(record).mode == PlacementMode::Relative && impl.relative_placement_record_count > 0) {
+        --impl.relative_placement_record_count;
+    }
     auto *entry = std::exchange(record.placement_cache_entry, nullptr);
     release_placement_cache_entry(impl, entry);
 }
@@ -625,6 +678,10 @@ void apply_placement(
 void refresh_relative_placements(BackendImpl &impl)
 {
     BROOKESIA_LOG_TRACE_GUARD();
+
+    if (impl.relative_placement_record_count == 0) {
+        return;
+    }
 
     bool has_relative_target = false;
     for (const auto &[unused_handle, record] : impl.records) {

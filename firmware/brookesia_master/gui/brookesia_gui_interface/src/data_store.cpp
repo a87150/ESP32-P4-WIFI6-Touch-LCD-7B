@@ -97,7 +97,7 @@ void MemoryDataStore::set_string(std::string_view key, std::string value)
 {
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
-    BROOKESIA_LOGD("Params: key(%1%), value(%2%)", key, value);
+    BROOKESIA_LOGD("Params: key(%1%)", key);
 
     const std::string expected_value = value;
     set_string_silent(key, std::move(value));
@@ -119,9 +119,23 @@ void MemoryDataStore::set_string_silent(
     set_string_silent(make_scoped_store_key(document_id, absolute_path, key), std::move(value));
 }
 
+std::string MemoryDataStore::make_scoped_key(
+    DocumentId document_id,
+    std::string_view absolute_path,
+    std::string_view key)
+{
+    return make_scoped_store_key(document_id, absolute_path, key);
+}
+
 void MemoryDataStore::notify_string_if_value(std::string_view key, std::string_view expected_value)
 {
     const std::string key_string(key);
+    notify_string_if_value_keyed(key_string, expected_value);
+}
+
+void MemoryDataStore::notify_string_if_value_keyed(
+    const std::string &key_string, std::string_view expected_value)
+{
     std::string stored_value;
     std::vector<std::shared_ptr<Impl::ListenerControl>> listeners;
     {
@@ -174,11 +188,10 @@ void MemoryDataStore::set_string(
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
     BROOKESIA_LOGD(
-        "Params: document_id(%1%), absolute_path(%2%), key(%3%), value(%4%)",
+        "Params: document_id(%1%), absolute_path(%2%), key(%3%)",
         document_id,
         absolute_path,
-        key,
-        value);
+        key);
 
     set_string(make_scoped_store_key(document_id, absolute_path, key), std::move(value));
 }

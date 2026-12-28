@@ -11,7 +11,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "brookesia/gui_interface/parser.hpp"
-#include "brookesia/gui_interface/validator.hpp"
+#include "private/sparse_parser.hpp"
+#include "private/sparse_validator.hpp"
 #include "brookesia/gui_interface/macro_configs.h"
 #if !BROOKESIA_GUI_INTERFACE_PARSER_ENABLE_DEBUG_LOG
 #   define BROOKESIA_LOG_DISABLE_DEBUG_TRACE 1
@@ -40,6 +41,8 @@
 #include "boost/unordered/unordered_flat_set.hpp"
 #include "brookesia/service_helper/system/storage.hpp"
 
+#include "private/asset_bundle.hpp"
+
 #if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
 #   define GUI_INTERFACE_PROFILE_LOGI(...) BROOKESIA_LOGI(__VA_ARGS__)
 #else
@@ -59,6 +62,28 @@ static int64_t parser_profile_elapsed_ms(
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
 }
+
+// Per-node attribution for the DOM -> SparseNode walk. Populated only when the caller
+// passes a non-null pointer, so production builds pay nothing for it.
+struct ParserNodeTiming {
+    uint64_t template_us = 0;   // interactionRefs lookup + interaction template merge
+    uint64_t style_us = 0;      // style / stateStyles parse
+    uint64_t self_props_us = 0; // everything except the child recursion
+    uint64_t children_us = 0;   // time inside the child recursion (includes subtrees)
+    uint32_t nodes = 0;
+
+    void reset()
+    {
+        *this = ParserNodeTiming{};
+    }
+
+    static uint64_t elapsed_us(
+        const ParserProfileClock::time_point &start,
+        const ParserProfileClock::time_point &end)
+    {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
+    }
+};
 
 using VariantValue = std::variant<double, std::string, bool>;
 
@@ -560,7 +585,12 @@ private:
     Token current_;
 };
 
-std::expected<std::string, std::string> read_text_file(const std::filesystem::path &path)
+std::expected<std::string, std::string> read_text_file(
+    const std::filesystem::path &path, const parser_detail::AssetBundle *bundle = nullptr)
+;
+// Opens <root_dir>/assets.bundle when the build enables bundles and the caller can read a local
+// filesystem. Returns nullptr otherwise so every caller keeps the per-file path.
+std::shared_ptr<parser_detail::AssetBundle> open_asset_bundle(const std::filesystem::path &root_dir)
 ;
 std::expected<std::vector<std::string>, std::string> read_text_files(const std::vector<std::filesystem::path> &paths)
 ;
@@ -599,7 +629,8 @@ std::expected<void, std::string> append_root_asset_entries(
     boost::unordered_flat_set<std::string> &loaded_paths,
     std::vector<std::string> *dependency_files,
     std::vector<RootAssetEntry> &ordered_entries,
-    std::string_view inline_entry_label)
+    std::string_view inline_entry_label,
+    const parser_detail::AssetBundle *bundle = nullptr)
 ;
 
 std::expected<std::vector<std::string>, std::string> parse_string_array(
@@ -1339,7 +1370,7 @@ std::expected<std::vector<std::string>, std::string> parse_resource_reference_ar
 ;
 
 std::expected<std::string, std::string> parse_string_field(
-    const boost::json::object &object, std::string_view key, std::string default_value
+    const boost::json::object &object, std::string_view key, std::string_view default_value
 );
 std::expected<int32_t, std::string> parse_scaled_value(
     const boost::json::value *value, std::string_view field_name, std::string_view unit, float scale
@@ -1348,29 +1379,29 @@ std::expected<int32_t, std::string> parse_int_field(
     const boost::json::object &object, std::string_view key, int32_t default_value
 );
 
-std::expected<Style, std::string> parse_style_object(
+std::expected<SparseStyle, std::string> parse_style_object(
     const boost::json::object &style_object,
     const Environment &environment,
     bool allow_font = true,
     bool allow_font_size = true)
 ;
 
-std::expected<StateStyleMap, std::string> parse_state_styles_object(
+std::expected<SparseStateStyleMap, std::string> parse_state_styles_object(
     const boost::json::object &state_styles_object,
     const Environment &environment)
 ;
 
-std::expected<PartStyleSet, std::string> parse_part_style_set_object(
+std::expected<SparsePartStyleSet, std::string> parse_part_style_set_object(
     const boost::json::object &part_style_object,
     const Environment &environment)
 ;
 
-std::expected<PartStyleMap, std::string> parse_part_styles_object(
+std::expected<SparsePartStyleMap, std::string> parse_part_styles_object(
     const boost::json::object &part_styles_object,
     const Environment &environment)
 ;
 
-std::expected<StyleSet, std::string> parse_style_set_object(
+std::expected<SparseStyleSet, std::string> parse_style_set_object(
     const boost::json::object &style_object,
     const Environment &environment)
 ;
@@ -1378,7 +1409,7 @@ std::expected<StyleSet, std::string> parse_style_set_object(
 const boost::unordered_flat_set<std::string> &get_theme_subtype_style_keys()
 ;
 
-std::expected<std::map<std::string, StyleSet>, std::string> parse_named_style_map(
+std::expected<std::map<std::string, SparseStyleSet>, std::string> parse_named_style_map(
     const boost::json::object &styles_object,
     const boost::json::value &constants,
     const Environment &environment,
@@ -1426,7 +1457,7 @@ std::expected<T, std::string> parse_enum_field(
 }
 
 std::expected<std::string, std::string> parse_string_field(
-    const boost::json::object &object, std::string_view key, std::string default_value = {})
+    const boost::json::object &object, std::string_view key, std::string_view default_value = {})
 ;
 
 std::expected<bool, std::string> parse_bool_field(
@@ -1522,13 +1553,15 @@ std::expected<EventBinding, std::string> parse_event_binding(const boost::json::
 std::expected<Animation, std::string> parse_animation(const boost::json::object &object)
 ;
 
-std::expected<Node, std::string> parse_view_node(
+std::expected<SparseNode, std::string> parse_view_node(
     const boost::json::object &object,
     const Environment &environment,
     const TemplateRawMap &templates,
     const InteractionTemplateRawMap &interactions,
     std::vector<std::string> &template_stack,
-    std::optional<NodeType> forced_type = std::nullopt);
+    std::optional<NodeType> forced_type = std::nullopt,
+    ParserNodeTiming *timing = nullptr,
+    const std::string *id_override = nullptr);
 std::expected<FontAsset, std::string> parse_font_asset(
     const boost::json::object &object, const std::filesystem::path &asset_dir);
 
@@ -1556,20 +1589,22 @@ std::expected<void, std::string> apply_template_slots(
     const boost::json::object *slots)
 ;
 
-std::expected<Node, std::string> parse_template_ref(
+std::expected<SparseNode, std::string> parse_template_ref(
     const boost::json::object &object,
     const Environment &environment,
     const TemplateRawMap &templates,
     const InteractionTemplateRawMap &interactions,
-    std::vector<std::string> &template_stack)
+    std::vector<std::string> &template_stack,
+    ParserNodeTiming *timing = nullptr)
 ;
 
-std::expected<std::vector<Node>, std::string> parse_children(
+std::expected<std::vector<SparseNode>, std::string> parse_children(
     const boost::json::object &object,
     const Environment &environment,
     const TemplateRawMap &templates,
     const InteractionTemplateRawMap &interactions,
-    std::vector<std::string> &template_stack)
+    std::vector<std::string> &template_stack,
+    ParserNodeTiming *timing = nullptr)
 ;
 
 std::expected<NodeType, std::string> parse_node_type(std::string_view type)
@@ -1610,13 +1645,15 @@ std::expected<boost::json::object, std::string> apply_interaction_templates(
     const InteractionTemplateRawMap &interactions)
 ;
 
-std::expected<Node, std::string> parse_view_node(
+std::expected<SparseNode, std::string> parse_view_node(
     const boost::json::object &source_object,
     const Environment &environment,
     const TemplateRawMap &templates,
     const InteractionTemplateRawMap &interactions,
     std::vector<std::string> &template_stack,
-    std::optional<NodeType> forced_type)
+    std::optional<NodeType> forced_type,
+    ParserNodeTiming *timing,
+    const std::string *id_override)
 ;
 
 std::expected<uint32_t, std::string> parse_image_font_codepoint(std::string_view text)
@@ -1663,7 +1700,7 @@ std::expected<void, std::string> append_and_merge_theme_constant_assets(
     std::string_view inline_entry_label)
 ;
 
-std::expected<ThemeAsset, std::string> parse_theme_asset(
+std::expected<SparseThemeAsset, std::string> parse_theme_asset(
     const boost::json::object &object,
     const std::filesystem::path &base_dir,
     const Environment &environment)

@@ -31,6 +31,18 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         record.mutable_common_props().disabled = *parsed;
         return {};
     }
+    case BindingTarget::CommonPropsClickArea: {
+        auto parsed = parse_int_from_store_string(value);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        if (*parsed < 0) {
+            return std::unexpected("commonProps.clickArea must be >= 0");
+        }
+        record.mutable_common_props().click_area = *parsed;
+        record.mutable_common_props().click_area_set = true;
+        return {};
+    }
     case BindingTarget::CommonPropsClickable: {
         auto parsed = parse_bool_from_store_string(value);
         if (!parsed) {
@@ -168,7 +180,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         break;
     }
 
-    Style *target_style = nullptr;
+    SparseStyle *target_style = nullptr;
     const bool stores_base_style_override = target_info.domain == BindingApplyDomain::Style &&
                                             target_info.style_part.empty() &&
                                             target_info.style_state.empty() &&
@@ -177,7 +189,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (target_info.style_part.empty()) {
             if (target_info.style_state.empty()) {
                 if (record.transient_mutable_definition) {
-                    target_style = &const_cast<Node *>(record.definition)->style;
+                    target_style = &const_cast<SparseNode *>(record.definition)->style;
                 }
             } else {
                 target_style = &record.mutable_state_styles()[target_info.style_state];
@@ -189,21 +201,21 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
                            &part_style.state_styles[target_info.style_state];
         }
     }
-    auto set_style_string = [&](void (Style::*setter)(std::optional<std::string>), std::string field_value) {
+    auto set_style_string = [&](void (SparseStyle::*setter)(std::optional<std::string>), std::string field_value) {
         if (stores_base_style_override) {
             record.set_style_override(target, std::move(field_value));
         } else {
             (target_style->*setter)(std::move(field_value));
         }
     };
-    auto set_style_number = [&](void (Style::*setter)(std::optional<int32_t>), int32_t field_value) {
+    auto set_style_number = [&](void (SparseStyle::*setter)(std::optional<int32_t>), int32_t field_value) {
         if (stores_base_style_override) {
             record.set_style_override(target, field_value);
         } else {
             (target_style->*setter)(field_value);
         }
     };
-    auto set_style_bool = [&](void (Style::*setter)(std::optional<bool>), bool field_value) {
+    auto set_style_bool = [&](void (SparseStyle::*setter)(std::optional<bool>), bool field_value) {
         if (stores_base_style_override) {
             record.set_style_override(target, static_cast<int32_t>(field_value));
         } else {
@@ -376,7 +388,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_bg_color, *color);
+        set_style_string(&SparseStyle::set_bg_color, *color);
         break;
     }
     case BindingTarget::StyleBgGradientColor: {
@@ -384,21 +396,21 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_bg_gradient_color, *color);
+        set_style_string(&SparseStyle::set_bg_gradient_color, *color);
         break;
     }
     case BindingTarget::StyleBgGradientDirection:
         if (value != "none" && value != "horizontal" && value != "vertical") {
             return std::unexpected("invalid style.bgGradientDirection");
         }
-        set_style_string(&Style::set_bg_gradient_direction, std::string(value));
+        set_style_string(&SparseStyle::set_bg_gradient_direction, std::string(value));
         break;
     case BindingTarget::StyleTextColor: {
         auto color = resolve_color_binding_value(tree, value);
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_text_color, *color);
+        set_style_string(&SparseStyle::set_text_color, *color);
         break;
     }
     case BindingTarget::StyleBorderColor: {
@@ -406,7 +418,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_border_color, *color);
+        set_style_string(&SparseStyle::set_border_color, *color);
         break;
     }
     case BindingTarget::StyleLineColor: {
@@ -414,7 +426,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_line_color, *color);
+        set_style_string(&SparseStyle::set_line_color, *color);
         break;
     }
     case BindingTarget::StyleArcColor: {
@@ -422,7 +434,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_arc_color, *color);
+        set_style_string(&SparseStyle::set_arc_color, *color);
         break;
     }
     case BindingTarget::StyleArcGradientColor: {
@@ -430,7 +442,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_arc_gradient_color, *color);
+        set_style_string(&SparseStyle::set_arc_gradient_color, *color);
         break;
     }
     case BindingTarget::StyleImageRecolor: {
@@ -438,7 +450,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_image_recolor, *color);
+        set_style_string(&SparseStyle::set_image_recolor, *color);
         break;
     }
     case BindingTarget::StyleFont:
@@ -448,14 +460,14 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!has_font_resource(tree, std::string(value))) {
             return std::unexpected("unknown font resource id: " + std::string(value));
         }
-        set_style_string(&Style::set_font, std::string(value));
+        set_style_string(&SparseStyle::set_font, std::string(value));
         break;
     case BindingTarget::StyleShadowColor: {
         auto color = resolve_color_binding_value(tree, value);
         if (!color) {
             return std::unexpected(color.error());
         }
-        set_style_string(&Style::set_shadow_color, *color);
+        set_style_string(&SparseStyle::set_shadow_color, *color);
         break;
     }
     case BindingTarget::StyleBgMainStop:
@@ -471,21 +483,21 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
             return std::unexpected(parsed.error());
         }
         if (target == BindingTarget::StyleBgMainStop) {
-            set_style_number(&Style::set_bg_main_stop, *parsed);
+            set_style_number(&SparseStyle::set_bg_main_stop, *parsed);
         } else if (target == BindingTarget::StyleBgGradientStop) {
-            set_style_number(&Style::set_bg_gradient_stop, *parsed);
+            set_style_number(&SparseStyle::set_bg_gradient_stop, *parsed);
         } else if (target == BindingTarget::StyleBgGradientOpacity) {
-            set_style_number(&Style::set_bg_gradient_opacity, *parsed);
+            set_style_number(&SparseStyle::set_bg_gradient_opacity, *parsed);
         } else if (target == BindingTarget::StyleOpacity) {
-            set_style_number(&Style::set_opacity, *parsed);
+            set_style_number(&SparseStyle::set_opacity, *parsed);
         } else if (target == BindingTarget::StyleImageOpacity) {
-            set_style_number(&Style::set_image_opacity, *parsed);
+            set_style_number(&SparseStyle::set_image_opacity, *parsed);
         } else if (target == BindingTarget::StyleImageRecolorOpacity) {
-            set_style_number(&Style::set_image_recolor_opacity, *parsed);
+            set_style_number(&SparseStyle::set_image_recolor_opacity, *parsed);
         } else if (target == BindingTarget::StyleArcOpacity) {
-            set_style_number(&Style::set_arc_opacity, *parsed);
+            set_style_number(&SparseStyle::set_arc_opacity, *parsed);
         } else {
-            set_style_number(&Style::set_arc_gradient_segments, *parsed);
+            set_style_number(&SparseStyle::set_arc_gradient_segments, *parsed);
         }
         break;
     }
@@ -533,34 +545,34 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         }
         switch (target) {
         case BindingTarget::StyleBorderWidth:
-            set_style_number(&Style::set_border_width, *parsed);
+            set_style_number(&SparseStyle::set_border_width, *parsed);
             break;
-        case BindingTarget::StyleRadius: set_style_number(&Style::set_radius, *parsed); break;
+        case BindingTarget::StyleRadius: set_style_number(&SparseStyle::set_radius, *parsed); break;
         case BindingTarget::StylePadding:
-            set_style_number(&Style::set_padding, *parsed);
+            set_style_number(&SparseStyle::set_padding, *parsed);
             break;
         case BindingTarget::StylePaddingLeft:
-            set_style_number(&Style::set_padding_left, *parsed);
+            set_style_number(&SparseStyle::set_padding_left, *parsed);
             break;
         case BindingTarget::StylePaddingRight:
-            set_style_number(&Style::set_padding_right, *parsed);
+            set_style_number(&SparseStyle::set_padding_right, *parsed);
             break;
         case BindingTarget::StylePaddingTop:
-            set_style_number(&Style::set_padding_top, *parsed);
+            set_style_number(&SparseStyle::set_padding_top, *parsed);
             break;
         case BindingTarget::StylePaddingBottom:
-            set_style_number(&Style::set_padding_bottom, *parsed);
+            set_style_number(&SparseStyle::set_padding_bottom, *parsed);
             break;
-        case BindingTarget::StyleMargin: set_style_number(&Style::set_margin, *parsed); break;
-        case BindingTarget::StyleMarginLeft: set_style_number(&Style::set_margin_left, *parsed); break;
-        case BindingTarget::StyleMarginRight: set_style_number(&Style::set_margin_right, *parsed); break;
-        case BindingTarget::StyleMarginTop: set_style_number(&Style::set_margin_top, *parsed); break;
-        case BindingTarget::StyleMarginBottom: set_style_number(&Style::set_margin_bottom, *parsed); break;
-        case BindingTarget::StyleShadowWidth: set_style_number(&Style::set_shadow_width, *parsed); break;
-        case BindingTarget::StyleShadowOffsetX: set_style_number(&Style::set_shadow_offset_x, *parsed); break;
-        case BindingTarget::StyleShadowOffsetY: set_style_number(&Style::set_shadow_offset_y, *parsed); break;
-        case BindingTarget::StyleLineWidth: set_style_number(&Style::set_line_width, *parsed); break;
-        case BindingTarget::StyleArcWidth: set_style_number(&Style::set_arc_width, *parsed); break;
+        case BindingTarget::StyleMargin: set_style_number(&SparseStyle::set_margin, *parsed); break;
+        case BindingTarget::StyleMarginLeft: set_style_number(&SparseStyle::set_margin_left, *parsed); break;
+        case BindingTarget::StyleMarginRight: set_style_number(&SparseStyle::set_margin_right, *parsed); break;
+        case BindingTarget::StyleMarginTop: set_style_number(&SparseStyle::set_margin_top, *parsed); break;
+        case BindingTarget::StyleMarginBottom: set_style_number(&SparseStyle::set_margin_bottom, *parsed); break;
+        case BindingTarget::StyleShadowWidth: set_style_number(&SparseStyle::set_shadow_width, *parsed); break;
+        case BindingTarget::StyleShadowOffsetX: set_style_number(&SparseStyle::set_shadow_offset_x, *parsed); break;
+        case BindingTarget::StyleShadowOffsetY: set_style_number(&SparseStyle::set_shadow_offset_y, *parsed); break;
+        case BindingTarget::StyleLineWidth: set_style_number(&SparseStyle::set_line_width, *parsed); break;
+        case BindingTarget::StyleArcWidth: set_style_number(&SparseStyle::set_arc_width, *parsed); break;
         default: break;
         }
         break;
@@ -578,7 +590,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
-        set_style_number(&Style::set_font_size, *parsed);
+        set_style_number(&SparseStyle::set_font_size, *parsed);
         break;
     }
     case BindingTarget::StyleImageFontSize: {
@@ -594,7 +606,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
-        set_style_number(&Style::set_image_font_size, *parsed);
+        set_style_number(&SparseStyle::set_image_font_size, *parsed);
         break;
     }
     case BindingTarget::StyleArcRounded: {
@@ -602,7 +614,7 @@ std::expected<void, std::string> Runtime::Impl::apply_binding_value(
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
-        set_style_bool(&Style::set_arc_rounded, *parsed);
+        set_style_bool(&SparseStyle::set_arc_rounded, *parsed);
         break;
     }
     case BindingTarget::LayoutType: {
@@ -751,17 +763,20 @@ void Runtime::Impl::reapply_binding_domain(TreeRecord &tree, NodeRecord &record,
         return;
     }
     switch (target_info.domain) {
-    case BindingApplyDomain::Props:
+    case BindingApplyDomain::Props: {
+        const auto bundle_reads = asset_bundle_read_scope(tree);
+        (void)bundle_reads;
         apply_record_props(record, target_info.props_mask);
         if (record.node().type == NodeType::Image &&
                 has_mask(target_info.props_mask, PropsApplyMask::ImageSource)) {
             backend->apply_placement(record.handle, record.placement(), PlacementApplyMask::Size);
         }
         break;
+    }
     case BindingApplyDomain::Style: {
         const auto style_snapshot = make_style_snapshot(record);
         record.resolved_style = resolve_style_shared(tree, style_snapshot);
-        backend->apply_style(record.handle, *record.resolved_style, target_info.style_mask);
+        apply_backend_style(*backend, record.handle, *record.resolved_style, target_info.style_mask);
         backend->apply_debug_visual(record.handle, view_debug_enabled_);
         break;
     }
@@ -781,27 +796,83 @@ void Runtime::Impl::reapply_binding_masks(TreeRecord &tree, NodeRecord &record, 
     if (backend == nullptr) {
         return;
     }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    const auto mask_start = std::chrono::steady_clock::now();
+    auto mask_stage = mask_start;
+    int64_t props_us = 0;
+    int64_t style_resolve_us = 0;
+    int64_t style_apply_us = 0;
+    int64_t layout_us = 0;
+    int64_t placement_us = 0;
+#endif
     if (masks.props != PropsApplyMask::None) {
+        const auto bundle_reads = asset_bundle_read_scope(tree);
+        (void)bundle_reads;
         apply_record_props(record, masks.props);
         if (record.node().type == NodeType::Image && has_mask(masks.props, PropsApplyMask::ImageSource)) {
             backend->apply_placement(record.handle, record.placement(), PlacementApplyMask::Size);
         }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        props_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                            std::chrono::steady_clock::now() - mask_stage).count());
+        mask_stage = std::chrono::steady_clock::now();
+#endif
     }
     if (masks.style != StyleApplyMask::None) {
         const auto style_snapshot = make_style_snapshot(record);
         record.resolved_style = resolve_style_shared(tree, style_snapshot);
-        backend->apply_style(record.handle, *record.resolved_style, masks.style);
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        style_resolve_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - mask_stage).count());
+        mask_stage = std::chrono::steady_clock::now();
+#endif
+        apply_backend_style(*backend, record.handle, *record.resolved_style, masks.style);
         backend->apply_debug_visual(record.handle, view_debug_enabled_);
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        style_apply_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - mask_stage).count());
+        mask_stage = std::chrono::steady_clock::now();
+#endif
     }
     if (masks.layout != LayoutApplyMask::None) {
         backend->apply_layout(record.handle, record.layout(), masks.layout);
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        layout_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now() - mask_stage).count());
+        mask_stage = std::chrono::steady_clock::now();
+#endif
     }
     if (masks.placement != PlacementApplyMask::None) {
         backend->apply_placement(record.handle, record.placement(), masks.placement);
         if (has_mask(masks.placement, PlacementApplyMask::Size)) {
             apply_record_props(record, PropsApplyMask::CommonTransform);
         }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        placement_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                std::chrono::steady_clock::now() - mask_stage).count());
+#endif
     }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    {
+        const int64_t total_us = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now() - mask_start).count());
+        if (total_us >= 3000) {
+            GUI_INTERFACE_PROFILE_LOGI(
+                "GUI binding reapply profile: doc(%1%), path(%2%), type(%3%), total_us(%4%), "
+                "props_us(%5%), style_resolve_us(%6%), style_apply_us(%7%), layout_us(%8%), placement_us(%9%)",
+                tree.document_id.value(),
+                record.absolute_path,
+                static_cast<int>(record.node().type),
+                total_us,
+                props_us,
+                style_resolve_us,
+                style_apply_us,
+                layout_us,
+                placement_us
+            );
+        }
+    }
+#endif
 }
 void Runtime::Impl::merge_binding_mask(BindingApplyMasks &masks, const BindingTargetInfo &target_info)
 {
@@ -820,7 +891,7 @@ void Runtime::Impl::merge_binding_mask(BindingApplyMasks &masks, const BindingTa
         break;
     }
 }
-bool Runtime::Impl::node_has_binding_key(const Node &node, std::string_view key)
+bool Runtime::Impl::node_has_binding_key(const SparseNode &node, std::string_view key)
 {
     for (const auto &[unused_binding_path, expression] : node.bindings) {
         (void)unused_binding_path;
@@ -831,8 +902,8 @@ bool Runtime::Impl::node_has_binding_key(const Node &node, std::string_view key)
     }
     return false;
 }
-const Node *Runtime::Impl::find_child_node_by_path(
-    const Node &node,
+const SparseNode *Runtime::Impl::find_child_node_by_path(
+    const SparseNode &node,
     const std::vector<std::string> &segments,
     size_t index
 )
@@ -903,14 +974,35 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
         return false;
     };
 
+    // The scoped key is needed twice per update: once for the silent write and once, after the
+    // backend is coherent, for the subscriber notification. Build it once and keep it.
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    const auto flush_start = std::chrono::steady_clock::now();
+    auto flush_stage = flush_start;
+    int64_t store_write_us = 0;
+    int64_t apply_us = 0;
+    int64_t resolve_us = 0;
+    int64_t bind_loop_us = 0;
+    int64_t reapply_us = 0;
+#endif
+    std::vector<std::string> scoped_store_keys(updates.size());
     for (size_t update_index = 0; update_index < updates.size(); ++update_index) {
         if (update_is_shadowed(update_index)) {
             continue;
         }
         const auto &update = updates[update_index];
-        store->set_string_silent(document_id, update.absolute_path, update.key, update.value);
+        scoped_store_keys[update_index] = MemoryDataStore::make_scoped_key(
+                                              document_id, update.absolute_path, update.key
+                                          );
+        store->set_string_silent(scoped_store_keys[update_index], update.value);
     }
 
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    store_write_us = static_cast<int64_t>(
+                         std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - flush_stage).count());
+    flush_stage = std::chrono::steady_clock::now();
+#endif
     if (tree != nullptr) {
         // Binding batches are small (the system GUI normally sends 1-30 updates). A compact
         // vector avoids constructing a hash table for every flush and keeps all scratch storage
@@ -928,13 +1020,21 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
                 normalized_path_storage = normalize_absolute_path(query);
                 query = normalized_path_storage;
             }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+            const auto resolve_start = std::chrono::steady_clock::now();
+#endif
             auto uid = resolve_normalized_uid(*tree, query);
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+            resolve_us += static_cast<int64_t>(
+                              std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now() - resolve_start).count());
+#endif
             if (!uid.has_value()) {
                 if (!tree_has_binding_declaration_for_update(*tree, query, update.key)) {
                     BROOKESIA_LOGW(
                         "Binding update target not found and no matching binding declaration exists: "
-                        "document_id=%1%, path='%2%', key='%3%', value='%4%'",
-                        document_id.value(), query, update.key, update.value
+                        "document_id=%1%, path='%2%', key='%3%'",
+                        document_id.value(), query, update.key
                     );
                 }
                 continue;
@@ -963,10 +1063,9 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
                 auto apply_result = apply_binding_value(*tree, *record, *binding_target, update.value);
                 if (!apply_result) {
                     BROOKESIA_LOGW(
-                        "Failed to apply batched binding update: node='%1%', path='%2%', value='%3%', reason='%4%'",
+                        "Failed to apply batched binding update: node='%1%', path='%2%', reason='%3%'",
                         record->absolute_path,
                         binding_path,
-                        update.value,
                         apply_result.error()
                     );
                     continue;
@@ -983,13 +1082,19 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
             if (!matched_binding) {
                 BROOKESIA_LOGW(
                     "Binding update path exists but no binding declaration matched key: "
-                    "document_id=%1%, path='%2%', key='%3%', value='%4%', node_type=%5%",
-                    document_id.value(), record->absolute_path, update.key, update.value,
+                    "document_id=%1%, path='%2%', key='%3%', node_type=%4%",
+                    document_id.value(), record->absolute_path, update.key,
                     get_theme_style_key(record->node().type)
                 );
             }
         }
 
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        bind_loop_us = static_cast<int64_t>(
+                           std::chrono::duration_cast<std::chrono::microseconds>(
+                               std::chrono::steady_clock::now() - flush_stage).count());
+        const auto reapply_start = std::chrono::steady_clock::now();
+#endif
         for (const auto &[uid, masks] : dirty_nodes) {
             auto *record = find_node_record(*tree, uid);
             if (record == nullptr) {
@@ -997,24 +1102,63 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
             }
             reapply_binding_masks(*tree, *record, masks);
         }
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+        reapply_us = static_cast<int64_t>(
+                         std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - reapply_start).count());
+        apply_us = bind_loop_us + reapply_us;
+#endif
     }
 
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    apply_us = static_cast<int64_t>(
+                   std::chrono::duration_cast<std::chrono::microseconds>(
+                       std::chrono::steady_clock::now() - flush_stage).count());
+    flush_stage = std::chrono::steady_clock::now();
+#endif
     // Values were written silently before backend application so synchronous backend events
     // observe the new value. Notify explicit public subscribers only after backend state is
     // coherent; a reentrant write with a different value suppresses this stale notification.
+    // A subscriber may unload the document, so snapshot anything the profile log still needs.
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    const size_t flushed_node_count = (tree != nullptr) ? tree->nodes.size() : 0;
+#endif
     for (size_t update_index = 0; update_index < updates.size(); ++update_index) {
         if (update_is_shadowed(update_index)) {
             continue;
         }
         const auto &update = updates[update_index];
-        store->notify_string_if_value(
-            document_id,
-            update.absolute_path,
-            update.key,
-            update.value
-        );
+        store->notify_string_if_value_keyed(scoped_store_keys[update_index], update.value);
     }
 
+#if BROOKESIA_GUI_INTERFACE_ENABLE_PROFILE_LOG
+    {
+        const auto flush_end = std::chrono::steady_clock::now();
+        const int64_t total_us = static_cast<int64_t>(
+                                     std::chrono::duration_cast<std::chrono::microseconds>(
+                                         flush_end - flush_start).count());
+        const int64_t notify_us = static_cast<int64_t>(
+                                      std::chrono::duration_cast<std::chrono::microseconds>(
+                                          flush_end - flush_stage).count());
+        if (total_us >= 5000) {
+            GUI_INTERFACE_PROFILE_LOGI(
+                "GUI binding flush profile: doc(%1%), updates(%2%), nodes(%3%), total_us(%4%), "
+                "store_us(%5%), apply_us(%6%), notify_us(%7%), resolve_us(%8%), bind_loop_us(%9%), "
+                "reapply_us(%10%)",
+                document_id.value(),
+                updates.size(),
+                flushed_node_count,
+                total_us,
+                store_write_us,
+                apply_us,
+                notify_us,
+                resolve_us,
+                bind_loop_us,
+                reapply_us
+            );
+        }
+    }
+#endif
 #if BROOKESIA_GUI_INTERFACE_ENABLE_MEMORY_TRACE
     // A public listener may unload the document. Resolve it again after notification instead of
     // dereferencing the pre-callback TreeRecord pointer.
@@ -1045,7 +1189,7 @@ void Runtime::Impl::set_binding_values(DocumentId document_id, std::span<const B
 }
 Runtime::Impl::BindingApplyMasks Runtime::Impl::apply_initial_bindings(
     TreeRecord &tree,
-    Node &node,
+    SparseNode &node,
     std::string_view absolute_path,
     std::vector<InitialStyleBinding> &style_bindings)
 {
@@ -1057,7 +1201,7 @@ Runtime::Impl::BindingApplyMasks Runtime::Impl::apply_initial_bindings(
     NodeRecord temporary_record;
     temporary_record.definition = &node;
     // This record lives only for the duration of initial binding application, so its definition
-    // points at the mutable construction-local Node. Persistent records never enable this flag.
+    // points at the mutable construction-local SparseNode. Persistent records never enable this flag.
     temporary_record.transient_mutable_definition = true;
     for (const auto &[path, expression] : node.bindings) {
         auto binding_target = resolve_binding_target(node.type, path);
@@ -1090,10 +1234,9 @@ Runtime::Impl::BindingApplyMasks Runtime::Impl::apply_initial_bindings(
         auto apply_result = apply_binding_value(tree, temporary_record, *binding_target, *value);
         if (!apply_result) {
             BROOKESIA_LOGW(
-                "Failed to apply initial binding: node='%1%', path='%2%', value='%3%', reason='%4%'",
+                "Failed to apply initial binding: node='%1%', path='%2%', reason='%3%'",
                 absolute_path,
                 path,
-                *value,
                 apply_result.error()
             );
             continue;
@@ -1359,13 +1502,13 @@ void Runtime::Impl::resolve_keyboard_key_images(const TreeRecord &tree, Keyboard
         }
     }
 }
-void Runtime::Impl::resolve_keyboard_key_images(const TreeRecord &tree, Node &node) const
+void Runtime::Impl::resolve_keyboard_key_images(const TreeRecord &tree, SparseNode &node) const
 {
     if (node.type == NodeType::Keyboard) {
         resolve_keyboard_key_images(tree, node.keyboard_props);
     }
 }
-bool Runtime::Impl::node_references_image(const Node &node, std::string_view image_id) const
+bool Runtime::Impl::node_references_image(const SparseNode &node, std::string_view image_id) const
 {
     if (node.type == NodeType::Image && node.image_props.src == image_id) {
         return true;
@@ -1446,7 +1589,7 @@ ResolvedImageSpec Runtime::Impl::resolve_image_spec(const TreeRecord &tree, std:
         .height = global_image_it->second.height,
     };
 }
-void Runtime::Impl::resolve_image_source(const TreeRecord &tree, Node &node) const
+void Runtime::Impl::resolve_image_source(const TreeRecord &tree, SparseNode &node) const
 {
     resolve_keyboard_key_style_refs(tree, node);
     resolve_keyboard_key_images(tree, node);

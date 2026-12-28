@@ -30,7 +30,7 @@ std::expected<DocumentId, std::string> Runtime::load(
     const Environment &environment,
     const DocumentLoadOptions &options)
 {
-    return impl_->load(root_path, document, environment, false, {}, options);
+    return impl_->load(root_path, to_sparse(document), environment, false, {}, options);
 }
 
 std::expected<DocumentId, std::string> Runtime::load_json(
@@ -47,11 +47,24 @@ std::expected<DocumentId, std::string> Runtime::load_json(
     const DocumentLoadOptions &options)
 {
     const auto parse_environment = impl_->make_parse_environment(environment);
-    auto document = parse_document(json, base_dir, parse_environment);
+    std::string asset_bundle_root;
+    std::uint64_t asset_bundle_hold = 0;
+    auto document = parse_sparse_document(
+                        json, base_dir, parse_environment, &asset_bundle_root, &asset_bundle_hold
+                    );
     if (!document) {
         return std::unexpected(document.error());
     }
-    return impl_->load(root_path, std::move(*document), environment, false, {}, options);
+    return impl_->load(
+               root_path,
+               std::move(*document),
+               environment,
+               false,
+               {},
+               options,
+               std::move(asset_bundle_root),
+               asset_bundle_hold
+           );
 }
 
 std::expected<DocumentId, std::string> Runtime::load_file(std::string_view path, const Environment &environment)
@@ -66,7 +79,7 @@ std::expected<DocumentId, std::string> Runtime::load_file(
     const auto total_start = RuntimeProfileClock::now();
     auto stage_start = total_start;
     const auto parse_environment = impl_->make_parse_environment(environment);
-    auto parsed_document = parse_document_file_with_metadata(path, parse_environment);
+    auto parsed_document = parse_sparse_document_file_with_metadata(path, parse_environment);
     auto stage_end = RuntimeProfileClock::now();
     if (!parsed_document) {
         GUI_INTERFACE_PROFILE_LOGI(
@@ -102,7 +115,9 @@ std::expected<DocumentId, std::string> Runtime::load_file(
                       environment,
                       true,
                       std::move(parsed_document->dependency_files),
-                      options
+                      options,
+                      std::move(parsed_document->asset_bundle_root),
+                      parsed_document->asset_bundle_hold
                   );
     stage_end = RuntimeProfileClock::now();
     if (!result) {
@@ -133,7 +148,7 @@ void Runtime::request_idle_screen_warm(DocumentId id)
 
 std::expected<void, std::string> Runtime::load_theme(const ThemeAsset &theme)
 {
-    return impl_->load_theme(theme);
+    return impl_->load_theme(to_sparse(theme));
 }
 
 std::expected<void, std::string> Runtime::load_theme_json(std::string_view json, std::string_view base_dir)
@@ -384,6 +399,14 @@ std::expected<void, std::string> Runtime::trigger_screen_flow(
     return impl_->trigger_screen_flow(this, id, flow_id, action);
 }
 
+std::expected<void, std::string> Runtime::set_screen_flow_visible(
+    DocumentId id,
+    std::string_view flow_id,
+    bool visible)
+{
+    return impl_->set_screen_flow_visible(this, id, flow_id, visible);
+}
+
 bool Runtime::stop_screen_flow(DocumentId id, std::string_view flow_id)
 {
     return impl_->stop_screen_flow(id, flow_id);
@@ -402,6 +425,17 @@ std::optional<std::string> Runtime::get_screen_flow_state(DocumentId id, std::st
 View Runtime::find_view(DocumentId id, std::string_view absolute_path) const
 {
     return impl_->find_view(const_cast<Runtime *>(this), id, absolute_path);
+}
+
+std::expected<void, std::string> Runtime::with_native_object(
+    const View &view,
+    const std::function<void(void *)> &fn
+)
+{
+    if (view.runtime_ != this) {
+        return std::unexpected("view native object unavailable");
+    }
+    return impl_->with_native_object(view, fn);
 }
 
 std::expected<View, std::string> Runtime::create_view(
@@ -441,6 +475,11 @@ std::vector<RuntimeFontResource> Runtime::list_font_resources(DocumentId id) con
 std::vector<RuntimeImageResource> Runtime::list_image_resources(DocumentId id) const
 {
     return impl_->list_image_resources(id);
+}
+
+std::vector<BindingDeclaration> Runtime::list_bindings(DocumentId id) const
+{
+    return impl_->list_bindings(id);
 }
 
 std::optional<ViewStateValue> Runtime::get_view_state(const View &view, ViewStateKind kind) const
