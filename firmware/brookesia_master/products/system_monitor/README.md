@@ -40,6 +40,17 @@ idf.py build
 Run `idf.py reconfigure` after adding a component under `components/`,
 otherwise IDF does not pick it up.
 
+## Selective upstream sync
+
+Selected ESP-Brookesia 0.8.x updates are synced into GUI/LVGL, service
+helper/manager, audio/storage services, and lib_utils. Keep the local MIPI 180°
+rotation in `gui/brookesia_gui_lvgl/src/port/esp/display_source.cpp`, custom
+`agent_deepseek` headers, product components under `products/system_monitor`,
+and board/C6 compatibility paths; do not overwrite whole directories from
+upstream. See `docs/BROOKESIA_7B.md` sections 6.1 and 7 for synced component
+versions and known limitations, and `docs/TROUBLESHOOTING_ZH.md` for the
+AudioPlayback URL crash and Wi-Fi DHCP recovery procedure.
+
 ## Flash
 
 Only the `factory` app and the `storage` (littlefs) data partition are written;

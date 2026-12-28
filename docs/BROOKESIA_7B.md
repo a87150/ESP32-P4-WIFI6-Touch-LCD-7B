@@ -6,7 +6,8 @@ This document describes the product firmware for the **ESP32-P4-WIFI6-Touch-LCD-
 board: hardware baseline, product tree, applications, partition layout, bundled
 assets, build constraints, and known limitations. The maintained product project
 lives in `firmware/brookesia_master/products/system_monitor/` and is based on
-ESP-Brookesia 0.8.x with unused upstream Waveshare content removed.
+ESP-Brookesia 0.8.x with unused upstream Waveshare content removed and selected
+upstream GUI/LVGL and service updates synced.
 
 ## 1. Overview
 
@@ -18,7 +19,7 @@ ESP-Brookesia 0.8.x with unused upstream Waveshare content removed.
 | Touch | GT911 capacitive touch |
 | Wireless | ESP32-C6 Wi-Fi 6 (2.4 GHz) + BLE 5 via ESP-Hosted SDIO |
 | Audio / peripherals | On-board audio codec, microphone/speaker, SD card, camera interface, battery ADC |
-| Software baseline | ESP-IDF **6.1**, ESP-Brookesia **0.8.x** (based on 0.8.3), BSP 3.0.0 |
+| Software baseline | ESP-IDF **6.1**, ESP-Brookesia **0.8.x** (product tree based on 0.8.3 with selected upstream 0.8.x updates synced), BSP 3.0.0 |
 | GUI | LVGL 9 + `esp_lvgl_adapter` |
 
 The board boots into the Brookesia desktop (Super Shell). Applications can run in
@@ -125,6 +126,44 @@ See [BUILD_FLASH_RECOVERY_ZH.md](BUILD_FLASH_RECOVERY_ZH.md) for details,
 [AI_VOICE_ZH.md](AI_VOICE_ZH.md) and [PC_AGENT_ZH.md](PC_AGENT_ZH.md) for the
 voice stack, and [MEDIA_APPS_ZH.md](MEDIA_APPS_ZH.md) for media app behavior.
 
+### 6.1 Selective upstream sync and local preservation
+
+Selected upstream ESP-Brookesia updates are synced at these component versions:
+
+| Component | Version after sync |
+| --- | --- |
+| `brookesia_gui_interface` | `0.8.8` |
+| `brookesia_gui_lvgl` | `0.8.11` |
+| `brookesia_service_helper` | `0.8.7` |
+| `brookesia_service_manager` | `0.8.3` |
+| `brookesia_service_audio` | `0.8.3` |
+| `brookesia_service_storage` | `0.8.4` |
+| `brookesia_lib_utils` | `0.8.5` |
+
+The sync covers GUI/LVGL asset bundles, sparse parsing, memory/performance and
+stability updates, generic security log redaction, Service Manager event/function
+lifetime fixes, Storage helper/service API additions, and AudioPlayback
+volume/mute persistence plus `only_if_idle` admission.
+
+Keep these local changes during future upstream syncs; do not overwrite whole
+directories from upstream:
+
+- `gui/brookesia_gui_lvgl/src/port/esp/display_source.cpp`: the MIPI panel must
+  use `ESP_LV_ADAPTER_ROTATE_180`; otherwise the display is upside down. An
+  upstream update previously overwrote this line, so verify it after merging.
+- `service/agent/brookesia_agent_deepseek`: keep the custom local `deepseek.hpp`,
+  local `openai.hpp`, and existing wake/continuous-dialog implementation.
+- Keep product code under `products/system_monitor/`; do not wholesale replace
+  `system_super`, `app_settings`, `app_files`, product app components, `hal`
+  (including 7B board definitions and C6 compatibility fixes), or `service_wifi`
+  functional/recovery paths.
+- AudioPlayback control state is persisted in Storage namespace `AudioPlayback`
+  (`Volume` / `Mute`). For `Play`/`PlayUrls`, `Config.only_if_idle=true` requires
+  `interrupt=false` and an idle service; busy calls return
+  `Audio playback is busy`, and combining it with `interrupt=true` returns
+  `Only-if-idle playback cannot interrupt`. That URL playback path has a known
+  crash; see Section 7.
+
 ## 7. Known Limitations
 
 - The factory C6 reports version `0.0.0`; the host avoids the incompatible
@@ -137,3 +176,12 @@ voice stack, and [MEDIA_APPS_ZH.md](MEDIA_APPS_ZH.md) for media app behavior.
 - Without an SD card, `sdmmc_init_ocr ... 0x107` at boot is expected noise.
 - Other Waveshare firmware images replace this product's partition table and
   assets; use the factory recovery image for a full restore.
+- **Known AudioPlayback service URL playback crash**: after the audio HAL/GMF
+  pipeline is initialized, calling `AudioPlayback.Play` / `PlayUrls` directly
+  can assert with `spinlock_acquire` (`lock->count == 0`) and reboot the board.
+  Media apps use their own CodecPlayer path and are not affected by this service
+  path; see Section 5.1 of `TROUBLESHOOTING_ZH.md` for recovery and workarounds.
+- **Wi-Fi may remain in DHCP acquisition after reconnect**: `Wifi` can report
+  `Connected` while Device still reports `Connecting` / `Acquiring` with no IP.
+  Recover with `Wifi TriggerGeneralAction` `Stop → Start → Connect`; see Section
+  2.4 of `TROUBLESHOOTING_ZH.md`.

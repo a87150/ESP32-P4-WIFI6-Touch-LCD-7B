@@ -21,6 +21,7 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 - Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024 × 600, GT911 touch)
 - ESP32-C6 hosted Wi-Fi
 - On-board audio, SD card, and camera
+- ESP-IDF 6.1; ESP-Brookesia 0.8.x (product tree based on 0.8.3 with selected upstream 0.8.x updates synced)
 
 ## Layout
 
@@ -83,3 +84,6 @@ Use application/storage flashing for normal updates.
   slave firmware update is validated over UART.
 - The product tree is maintained in `firmware/brookesia_master`; upstream
   Waveshare content that is not used by the product has been removed.
+- Selected upstream ESP-Brookesia 0.8.x updates are synced without merging the
+  whole upstream tree; keep the MIPI 180° display rotation, custom agent headers,
+  product components, and board/C6 compatibility fixes.

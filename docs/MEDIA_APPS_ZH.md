@@ -87,3 +87,20 @@ PC 代理安装与 `/monitor` 字段说明见 [PC_AGENT_ZH.md](PC_AGENT_ZH.md)�
   示例视频和运行资源，不包含额外的媒体转换脚本。
 - 所有文本界面使用 `NotoSansSC-Regular.subset.ttf` 静态子集与 `Telex-Regular.ttf`；包含中文常用字、
   常用繁体、日文 JIS 常用汉字与假名。生成回复或界面文字时避免字体子集未覆盖的生僻符号。
+
+## 9. 音频服务与界面回归注意
+
+- **音量/静音持久化**：AudioPlayback 服务把 `Volume` / `Mute` 保存在 Storage 的 `AudioPlayback`
+  命名空间（KV 形式如 `{"Mute":false,"Volume":75}`），重启后恢复。不要把它与各媒体播放器的播放状态或
+  硬件 codec 音量混为同一状态。
+- **`only_if_idle` 准入**：`Play` / `PlayUrls` 的 `Config.only_if_idle` 默认 `false`；设为 `true`
+  时必须同时 `interrupt=false` 且服务空闲。与 `interrupt=true` 组合返回
+  `Only-if-idle playback cannot interrupt`；服务忙时返回 `Audio playback is busy`。该检查不改变现有
+  URL 播放实现，而该 URL 路径存在已知崩溃，规避方法见
+  [TROUBLESHOOTING_ZH.md](TROUBLESHOOTING_ZH.md) 第 5.1 节。
+- **应用切换与界面回归**：`SystemCore.StartApp` 不会自动停止当前应用；不要同时让多个应用保持
+  `Running`，否则会出现页面叠加、异常巨大控件等假象。测试脚本应先 `StopApp` 再启动下一个，并等待
+  前台状态稳定。
+- **上游同步后的回归**：GUI/LVGL 与服务组件已选择性同步 0.8.x 上游更新；显示方向、本地 Agent 与
+  产品应用保留项以 [BROOKESIA_7B_ZH.md](BROOKESIA_7B_ZH.md) 第 6.1 节为准，更新后需回归桌面、
+  单应用启动和桌面手势/键盘。

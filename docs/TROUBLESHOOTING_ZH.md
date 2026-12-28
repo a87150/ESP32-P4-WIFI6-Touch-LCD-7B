@@ -56,6 +56,22 @@
 - 无经典蓝牙/A2DP：当前 C6 固件只提供 BLE，不支持音频投放到经典蓝牙音箱。
 - 无 SD 卡启动时出现 `sdmmc_init_ocr ... 0x107` 或无卡提示属于正常探测噪声，不是启动失败。
 
+### 2.4 Wi-Fi 已连接但停在 DHCP 获取阶段
+
+**现象**：`Wifi.GetGeneralState` 返回 `Connected`，但 Device 网络状态仍显示 `Connecting`、`ip_state=Acquiring`，
+或没有有效 IP；系统监视器和 PC 代理均显示不可达。
+
+**原因**：板端重启或异常重启后，Wi-Fi 服务与 ESP-Hosted/DHCP 收尾不同步，链路已连接但地址尚未获取；
+不是 C6 完全掉线。
+
+**处理**：
+
+1. 不要重烧固件；先执行 `Wifi TriggerGeneralAction` 的 `Stop → Start → Connect`，每步等待状态稳定。
+2. 等待 Device 状态变为 `LocalNetworkReady`、`ip_state=Ready` 并取得局域网 IP（例如 `192.168.5.4`），
+   随后验证 `http://<PC_IP>:8787/status`。
+3. 只执行 `Disconnect → Connect` 有时不足以重新触发 DHCP；若多次仍失败，保留串口日志再排查 C6/Hosted。
+4. 不要用 `idf.py flash` 或随意复位 USB-Serial 来“修复”网络，避免打断当前会话和引入新的重连问题。
+
 ## 3. AI 语音：唤醒、ASR 与回声
 
 ### 3.1 背景声音被误唤醒/误回复
@@ -159,3 +175,35 @@ Workspace 126080 bytes allocated in internal RAM (free <before> -> <after>, larg
 - 需要完全还原原厂演示或分区表被其他固件替换时，只能把
   `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` 写回 `0x0`；
   恢复前确认 SHA-256 与 [BUILD_FLASH_RECOVERY_ZH.md](BUILD_FLASH_RECOVERY_ZH.md) 中记录一致。
+
+### 5.1 AudioPlayback 服务 URL 播放崩溃（已知问题）
+
+**现象**：音频 HAL/GMF 已初始化后，通过 AudioPlayback 服务调用 `Play` / `PlayUrls` 播放 URL，
+可能触发 `assert failed: spinlock_acquire ... (lock->count == 0)`，随后板子自动重启；串口栈落在
+`AudioPlayback::play_playlist_url_at_index` → `AudioProcessorCore::play` → `esp_audio_simple_player`
+→ `esp_gmf_oal_mutex_lock`。当前启动日志中若出现新的 `ESP-ROM` / reset 记录，应优先检查是否为此崩溃。
+
+**现状**：本次选择性上游更新只在 `audio_playback.cpp` 增加了 `only_if_idle` 准入检查，没有改动 URL
+播放/GMF 管线；崩溃位于未改动的播放路径，尚未修复。冷启动且音频 HAL 尚未初始化时调用可能返回
+`ok=true` 但无声音，因此不能用“本次没崩溃”判断该路径正常。
+
+**处理**：
+
+- 暂时不要把 `AudioPlayback.Play` / `PlayUrls` URL 播放当作稳定能力，也不要在回归脚本中反复调用。
+- 音乐等媒体应用的播放使用独立 CodecPlayer 路径；回归优先用媒体应用和 AI 语音验证声音。
+- 若需要修复，应在受控环境单独复现并检查 `esp_audio_simple_player` / GMF mutex 的生命周期，
+  不要把问题归因于 `only_if_idle`。
+- 崩溃重启后若 Wi-Fi 卡在 `Acquiring`，按 2.4 节恢复 DHCP。
+
+### 5.2 应用叠加与异常巨大的控件
+
+**现象**：桌面或应用页面出现巨大的“设置”按钮或界面层叠；通过 USB 连续启动多个应用后更明显。
+
+**原因/处理**：`SystemCore.StartApp` 不会自动停止当前应用，只把新应用切到前台；若测试脚本逐个
+`StartApp` 而不 `StopApp`，多个应用会保持 `Running` 并叠加渲染，是出现层叠/异常布局的主要原因之一。
+
+- 手工和自动化都遵循“一次只保留一个目标应用”：`StartApp` 后等待 `GetActiveApp` 指向目标，
+  操作/测试完先 `StopApp(app_id)`，确认不再是 `Running` 后再启动下一个。
+- 已叠加时，列出应用并停止除 Shell 外的多余 `Running` 应用，再重新打开目标应用确认；
+  不要把多个应用同时留在前台作为正常验收状态。
+- 若只保留单个应用后仍有巨大控件，再检查 LVGL 样式与资源版本，并按 6.1 节核对本地显示改动。

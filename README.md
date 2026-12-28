@@ -20,7 +20,7 @@
 | 屏幕 / 触摸 | 7 英寸 1024 × 600 MIPI-DSI；GT911 电容触摸 |
 | 内存 / Flash | 32 MB HEX PSRAM（200 MHz）；32 MB NOR Flash |
 | 外设 | 板载音频、SD 卡、摄像头、电池 ADC |
-| 软件基线 | ESP-IDF **6.1**；ESP-Brookesia **0.8.x**（产品树基于 0.8.3）；BSP 3.0.0 |
+| 软件基线 | ESP-IDF **6.1**；ESP-Brookesia **0.8.x**（产品树基于 0.8.3，已选择性同步上游 0.8.x 更新）；BSP 3.0.0 |
 | GUI | LVGL 9 + `esp_lvgl_adapter` |
 
 ## 目录结构
@@ -70,6 +70,9 @@
    Miku 微调权重、参考音频等本地资产不提交到仓库。
 7. **唤醒保持静默校验**：本地 KWS 候选必须经 PC ASR 验证为 `Hi Miku` 后才允许
    出声、显示状态或打开命令录音；未验证的背景声音应静默丢弃。
+8. **选择性同步上游**：不要整体合并上游或覆盖产品树；保留 MIPI 显示旋转 180、
+   定制 Agent 头文件/产品组件及 C6 兼容处理。详见
+   [docs/BROOKESIA_7B_ZH.md](docs/BROOKESIA_7B_ZH.md)。
 
 ## 编译和烧录
 

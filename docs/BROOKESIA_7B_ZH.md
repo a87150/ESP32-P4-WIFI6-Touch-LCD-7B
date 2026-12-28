@@ -4,8 +4,8 @@
 
 本文说明本仓库中 **ESP32-P4-WIFI6-Touch-LCD-7B** 产品固件的硬件环境、软件结构、
 应用清单、分区布局、素材格式和已知限制。产品源码位于
-`firmware/brookesia_master/products/system_monitor/`，基于 ESP-Brookesia 0.8.x
-并裁剪掉了产品未使用的上游 Waveshare 内容。
+`firmware/brookesia_master/products/system_monitor/`，基于 ESP-Brookesia 0.8.x，
+裁剪掉了产品未使用的上游 Waveshare 内容，并选择性同步了上游 GUI/LVGL 与服务框架更新。
 
 ## 1. 概览
 
@@ -17,7 +17,7 @@
 | 触摸 | GT911 电容触摸 |
 | 无线 | ESP32-C6：2.4 GHz Wi-Fi 6 + BLE 5，经 ESP-Hosted SDIO 接入 P4 |
 | 音频 / 外设 | 板载音频编解码与麦克风/扬声器、SD 卡、摄像头接口、电池 ADC |
-| 软件基线 | ESP-IDF **6.1**、ESP-Brookesia **0.8.x**（基于 0.8.3）、BSP 3.0.0 |
+| 软件基线 | ESP-IDF **6.1**、ESP-Brookesia **0.8.x**（产品树基于 0.8.3，已选择性同步上游 0.8.x 更新）、BSP 3.0.0 |
 | GUI | LVGL 9 + `esp_lvgl_adapter` |
 
 系统启动后进入 Brookesia 桌面（Super Shell）。各应用由系统统一管理，可以切换到
@@ -154,6 +154,38 @@ idf.py build
 完整步骤、烧录偏移、恢复镜像和 C6 更新流程见
 [BUILD_FLASH_RECOVERY_ZH.md](BUILD_FLASH_RECOVERY_ZH.md)。
 
+### 6.1 选择性上游同步与本地保留
+
+当前代码已选择性同步上游 ESP-Brookesia 更新，涉及组件版本：
+
+| 组件 | 同步后版本 |
+| --- | --- |
+| `brookesia_gui_interface` | `0.8.8` |
+| `brookesia_gui_lvgl` | `0.8.11` |
+| `brookesia_service_helper` | `0.8.7` |
+| `brookesia_service_manager` | `0.8.3` |
+| `brookesia_service_audio` | `0.8.3` |
+| `brookesia_service_storage` | `0.8.4` |
+| `brookesia_lib_utils` | `0.8.5` |
+
+本次同步内容包括 GUI/LVGL 资源包、稀疏解析与内存/性能稳定性更新，通用安全日志脱敏，
+Service Manager 事件/函数生命周期修复，Storage helper/服务 API 扩展，以及 AudioPlayback
+音量/静音持久化与 `only_if_idle` 播放准入。
+
+以下本地内容必须在后续上游同步中保留，**不要用上游文件整目录覆盖**：
+
+- `gui/brookesia_gui_lvgl/src/port/esp/display_source.cpp`：MIPI 面板使用
+  `ESP_LV_ADAPTER_ROTATE_180`，否则屏幕会上下颠倒；上游更新曾覆盖该行，合并后需检查。
+- `service/agent/brookesia_agent_deepseek`：保留本地定制的 `deepseek.hpp` 与本地 `openai.hpp`
+  以及现有唤醒/连续对话实现。
+- 产品代码保持在 `products/system_monitor/`；`system_super`、`app_settings`、`app_files`、
+  产品应用组件、`hal`（含 7B 板定义与 C6 兼容处理）和 `service_wifi` 的功能/恢复路径不做
+  整体替换。
+- AudioPlayback 控件状态保存在 Storage 的 `AudioPlayback` 命名空间（`Volume` / `Mute`）；
+  `Play`/`PlayUrls` 的 `Config.only_if_idle=true` 只能用于 `interrupt=false` 且服务空闲时，
+  忙时会返回 `Audio playback is busy`，与 `interrupt=true` 组合会返回
+  `Only-if-idle playback cannot interrupt`。该 URL 播放路径当前有已知崩溃，见第 7 节。
+
 ## 7. 已知限制与注意事项
 
 - 当前 C6 出厂固件报告版本 `0.0.0`，会触发 ESP-Hosted 主机/协处理器版本不匹配；在通过
@@ -166,3 +198,11 @@ idf.py build
 - 未插入 SD 卡时启动日志中的 `sdmmc_init_ocr ... 0x107` 属于正常的无卡探测噪声。
 - Waveshare 官方的其他 AI 固件会替换本产品分区表和资源，不能与本固件一键切换；需要
   恢复时使用出厂恢复镜像整片烧录。
+- **AudioPlayback 服务 URL 播放已知崩溃**：音频 HAL/GMF 管线已初始化后，直接调用
+  `AudioPlayback.Play` / `PlayUrls` 可能触发 `assert failed: spinlock_acquire`
+  （`lock->count == 0`）并自动重启。媒体应用使用自己的 CodecPlayer 路径，不依赖该服务
+  播放路径；排查与规避见 [TROUBLESHOOTING_ZH.md](TROUBLESHOOTING_ZH.md) 第 5.1 节。
+- **Wi-Fi 重连后可能停在 DHCP 获取阶段**：`Wifi` 状态可能已是 `Connected`，但 Device
+  连接状态仍为 `Connecting` / `Acquiring` 且无 IP。执行 `Wifi TriggerGeneralAction`
+  的 `Stop → Start → Connect` 可重新获取 IP，详见
+  [TROUBLESHOOTING_ZH.md](TROUBLESHOOTING_ZH.md) 第 2.4 节。
