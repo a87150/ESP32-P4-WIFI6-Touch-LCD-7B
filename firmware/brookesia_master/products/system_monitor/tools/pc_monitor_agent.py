@@ -2289,6 +2289,19 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
                 # auto: fall through to the cloud ASR proxy.
+        if mode == "local":
+            # --asr local promises no cloud uploads; never silently proxy to
+            # DeepSeek just because faster-whisper is missing or failed to load.
+            self._send_json(
+                500,
+                {
+                    "error": {
+                        "message": "local ASR is unavailable "
+                                   "(pip install faster-whisper); cloud fallback is disabled"
+                    }
+                },
+            )
+            return
         if not self.config.api_key:
             self._send_json(
                 500,

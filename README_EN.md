@@ -10,9 +10,9 @@ system monitor, media apps, and the **Miku AI Voice** assistant.
 - Miku AI Voice: local “Hi Miku” wake word, continuous conversation, Chinese /
   Japanese / English turns, Miku TTS with English fallback, configurable
   follow-up wait, and a background-listening switch.
-- System Monitor: CPU, memory, network, temperature, and process overview from
-  the PC relay.
-- Media apps: music, video, gallery, recorder, and file manager.
+- System Monitor: CPU, memory, disk, network, disk I/O, and temperature from
+  the PC relay, with 90% disk/temperature alarms.
+- Media apps: music, video, gallery, and file manager.
 - Wi-Fi provisioning, status bar, gestures, wallpaper, and the standard
   Brookesia keyboard.
 

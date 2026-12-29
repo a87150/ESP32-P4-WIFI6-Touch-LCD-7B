@@ -135,8 +135,11 @@ python -m esptool --chip esp32p4 -p COMx -b 460800 `
   write-flash 0x0 firmware\ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin
 ```
 
-Waveshare 发布的其他 AI 固件会替换本产品分区表和资源，不能在同一分区表上直接切换；
-切回本产品或恢复原厂演示都应使用对应的整片镜像。
+- 该恢复镜像内部仍是原厂分区布局（`factory`/OTA/`assets`，`storage` 在 `0x1af0000`），
+  与本产品的 `storage @0x1000000` 布局不同；整片恢复后若回到本产品固件，需要重新烧回产品
+  分区表、应用和存储分区，不能只烧 `system_monitor.bin`。
+- Waveshare 发布的其他 AI 固件同样会替换本产品分区表和资源，不能在同一分区表上直接切换；
+  切回本产品或恢复原厂演示都应使用对应的整片镜像。
 
 ## 4. C6 协处理器（Wi-Fi / BLE）更新
 

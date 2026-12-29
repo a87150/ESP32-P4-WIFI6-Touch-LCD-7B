@@ -9,7 +9,7 @@
 | 路径 | 用途 |
 | --- | --- |
 | `ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | 出厂还原镜像（整片烧录 @ `0x0`） |
-| `backups/` | 原始分区表备份 |
+| `backups/` | 原厂与当前产品分区表备份 |
 | `brookesia_master/products/system_monitor/` | 产品固件（ESP-Brookesia System Monitor + AI Voice） |
 
 ## 还原镜像完整性
@@ -20,7 +20,9 @@
 8eb423480642feef658d80ac9e796e66f212cbd94f0e9e38b8a3ac2862af3e7e
 ```
 
-该镜像仅用于 `0x0` 整片恢复；产品构建不会重建或重新打包它。
+该镜像仅用于 `0x0` 整片恢复；产品构建不会重建或重新打包它。镜像内仍是原厂分区布局
+（`storage @0x1af0000`），整片恢复后如需回到本产品固件，必须重新烧回产品分区表、应用和
+存储分区。
 
 ## 产品固件
 

@@ -65,9 +65,9 @@
 | `brookesia.general.files` | `app/brookesia_app_files` | 文件管理器：浏览内置/SD 存储卷，创建、重命名、删除、复制、移动等操作 |
 | `brookesia.waveshare.system_monitor` | `components/brookesia_app_system_monitor` | PC 状态仪表盘：CPU/内存/磁盘/网络速率/磁盘 I/O、温度，磁盘聚合使用率与 90% 告警、90 °C 温度 `HIGH!` |
 | `brookesia.waveshare.ai_voice` | `components/brookesia_app_ai_voice` | 本地 `Hi Miku` 唤醒、连续中/日/英对话、Miku TTS（英文等场景有 SAPI 回退），不自动启动 |
-| `brookesia.waveshare.music` | `components/brookesia_app_music` | WAV 播放器：后台播放、进度 seek、独立音量、封面/波形、采样率/位深/码率/大小显示 |
+| `brookesia.waveshare.music` | `components/brookesia_app_music` | WAV（PCM）/MP3 播放器：后台播放、进度 seek、独立音量、封面/波形、采样率/位深/码率/大小显示 |
 | `brookesia.waveshare.gallery` | `components/brookesia_app_gallery` | 图片浏览：格式/位深/分辨率/大小、4 s 轮播、设为壁纸 |
-| `brookesia.waveshare.video` | `components/brookesia_app_video` | MJPEG 视频播放：硬件 JPEG 解码、12 fps、无音轨、双击暂停、后台切换异步加载 |
+| `brookesia.waveshare.video` | `components/brookesia_app_video` | MJPEG / MP4（H.264）视频播放：MJPEG 硬件 JPEG 解码、固定 12 fps；MP4 按容器帧率；无音轨、双击暂停、后台切换异步加载 |
 
 此外 `bt_service` 组件负责通过 C6 启动 BLE 广播与扫描。
 
@@ -119,8 +119,8 @@ AI 语音应用通过系统的 `GetActiveApp` / `PauseApp` 流程打开或挂起
 | `system/super/shell/` | Shell 界面包；当前壁纸路径见 `system/super/wallpaper.txt` |
 | `system/fonts/` | `NotoSansSC-Regular.subset.ttf`（覆盖 GB2312、常用繁体、JIS X 0208 与假名的静态子集）与 `Telex-Regular.ttf` |
 | `pictures/` | 相册内置示例图片 |
-| `sounds/` | 音乐应用内置示例 WAV、告警音等 |
-| `videos/` | 内置示例 MJPEG（`976 × 432`，由 `tools/make_demo_videos.py` 生成） |
+| `sounds/` | 音乐应用内置示例 WAV/MP3、告警音等 |
+| `videos/` | 内置示例 MJPEG/MP4（含 `976 × 432` 示例） |
 
 媒体应用也可以读取 SD 卡上的 `/sdcard`、`/sdcard/pictures`、`/sdcard/music`、
 `/sdcard/videos`。详细格式和操作见 [MEDIA_APPS_ZH.md](MEDIA_APPS_ZH.md)。
@@ -192,7 +192,7 @@ Service Manager 事件/函数生命周期修复，Storage helper/服务 API 扩�
   UART 更新 C6 前，板端已避免调用不兼容的 `esp_wifi_sta_get_ap_info()` RPC，因此 Wi-Fi
   状态栏只显示连接图标、不显示真实 RSSI。详见 [TROUBLESHOOTING_ZH.md](TROUBLESHOOTING_ZH.md)。
 - C6 固件提供 BLE，不提供经典蓝牙/A2DP，因此不支持把音频投放到经典蓝牙音箱。
-- 视频固定 12 fps、无音轨；建议素材按 `976 × 432` 或其他缩放后尺寸制作。
+- 视频无音轨：MJPEG 固定 12 fps，MP4（H.264）按容器帧率播放；建议素材按 `976 × 432` 或其他缩放后尺寸制作。
 - 相册、音乐、视频进入后先显示主播放/浏览区域，不自动播放；右侧 320 dp 抽屉列出
   5 行/页，点选列表项后才加载；自动下一首/轮播默认关闭。
 - 未插入 SD 卡时启动日志中的 `sdmmc_init_ocr ... 0x107` 属于正常的无卡探测噪声。

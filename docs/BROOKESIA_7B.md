@@ -64,9 +64,9 @@ the foreground or be paused in the background (shown in the status bar).
 | `brookesia.general.files` | `app/brookesia_app_files` | File manager for internal/SD volumes: create, rename, delete, copy, move |
 | `brookesia.waveshare.system_monitor` | `components/brookesia_app_system_monitor` | PC health dashboard: CPU/memory/disk/network/disk I/O, temperatures; 90% disk alarm, 90 °C `HIGH!` |
 | `brookesia.waveshare.ai_voice` | `components/brookesia_app_ai_voice` | Local `Hi Miku` wake, continuous Chinese/Japanese/English dialogue, Miku TTS with SAPI fallback; never auto-starts |
-| `brookesia.waveshare.music` | `components/brookesia_app_music` | WAV player: background playback, seek, volume, cover/waveform, audio metadata |
+| `brookesia.waveshare.music` | `components/brookesia_app_music` | WAV (PCM) / MP3 player: background playback, seek, volume, cover/waveform, audio metadata |
 | `brookesia.waveshare.gallery` | `components/brookesia_app_gallery` | Image browser: format/depth/resolution/size, 4 s slideshow, set as wallpaper |
-| `brookesia.waveshare.video` | `components/brookesia_app_video` | MJPEG player: hardware JPEG decode, fixed 12 fps, no audio, double-tap pause |
+| `brookesia.waveshare.video` | `components/brookesia_app_video` | MJPEG / MP4 (H.264) player: MJPEG hardware JPEG decode at fixed 12 fps, MP4 at container frame rate, no audio, double-tap pause |
 
 `bt_service` starts BLE advertising and scanning through the on-board C6.
 
@@ -96,7 +96,7 @@ and requires reflashing the `storage` partition after changes:
 - `apps/<package id>/res/` — generated runtime app UI packages
 - `system/super/shell/` — shell UI; wallpaper path in `system/super/wallpaper.txt`
 - `system/fonts/` — `NotoSansSC-Regular.subset.ttf`, `Telex-Regular.ttf`
-- `pictures/`, `sounds/`, `videos/` — sample gallery/music/MJPEG content
+- `pictures/`, `sounds/`, `videos/` — sample gallery, WAV/MP3 music, and MJPEG/MP4 video content
 
 Media apps also read `/sdcard`, `/sdcard/pictures`, `/sdcard/music`, `/sdcard/videos`.
 
@@ -170,7 +170,7 @@ directories from upstream:
   `esp_wifi_sta_get_ap_info()` RPC until C6 is updated over UART, so Wi-Fi RSSI
   is not shown.
 - C6 provides BLE only; there is no classic Bluetooth / A2DP audio.
-- Video is fixed 12 fps with no audio track.
+- Video has no audio playback: MJPEG is fixed at 12 fps, while MP4 (H.264) follows the container frame rate.
 - Gallery/music/video open on the main view without autoplay; the right-side
   320 dp drawer lists 5 rows per page and loads items only when selected.
 - Without an SD card, `sdmmc_init_ocr ... 0x107` at boot is expected noise.

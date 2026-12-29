@@ -12,7 +12,7 @@
 #   nvs         0x3b000   - NVS
 #   otadata     0x10d000  - kept (empty, bootloader falls back to factory)
 #   phy_init    0x10f000
-#   factory     0x110000  - our application (~15 MB)
+#   factory     0x110000  - our application (~13 MiB)
 #   storage     0x1000000 - littlefs (shell/app packages, wallpapers, music)
 #                           (16 MB, starts on the 16 MB flash boundary)
 #

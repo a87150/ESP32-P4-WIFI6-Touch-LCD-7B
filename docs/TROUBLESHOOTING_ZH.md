@@ -168,13 +168,14 @@ Workspace 126080 bytes allocated in internal RAM (free <before> -> <after>, larg
 ## 5. 显示、媒体与恢复
 
 - 媒体应用进入后不自动播放，右侧 320 dp 抽屉每页 5 行是设计行为；点选列表项才会加载。
-- 音乐仅支持 PCM WAV；视频只支持连续 JPEG 的 MJPEG 且无音轨、固定 12 fps；分辨率/格式不匹配时先转换素材。
+- 音乐支持 PCM WAV 和 MP3；视频支持连续 JPEG 的 MJPEG（固定 12 fps）和 H.264 的 MP4/M4V/MOV（按容器帧率），均无音轨播放；分辨率/格式不匹配时先转换素材。
 - 相册设壁纸后若桌面未变化，检查 `/littlefs/system/super/wallpaper.txt` 路径对应图片是否存在，以及图片格式/内存是否足够。
 - 修改 `littlefs/` 下任意资源后必须重新构建并烧录 `storage @ 0x1000000`；只烧 app 看不到资源变化。
 - 无法启动/桌面损坏时，先确认是否误删 `/littlefs/apps` 或 `/littlefs/system`；重新烧录 `storage.bin` 可恢复。
 - 需要完全还原原厂演示或分区表被其他固件替换时，只能把
   `firmware/ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` 写回 `0x0`；
   恢复前确认 SHA-256 与 [BUILD_FLASH_RECOVERY_ZH.md](BUILD_FLASH_RECOVERY_ZH.md) 中记录一致。
+  该镜像使用原厂旧分区布局；整片恢复后若回到本产品固件，需重新烧回产品分区表、应用和 `storage` 分区。
 
 ### 5.1 AudioPlayback 服务 URL 播放崩溃（已知问题）
 

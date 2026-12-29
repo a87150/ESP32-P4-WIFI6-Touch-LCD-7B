@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import shutil
 import sys
@@ -244,10 +245,14 @@ def synthesize_miku(text: str, path: Path, endpoint: str) -> bool:
     """Ask the already-running PC agent for a Miku clip."""
     path.parent.mkdir(parents=True, exist_ok=True)
     body = json.dumps({"text": text}).encode("utf-8")
+    token = os.environ.get("PC_AGENT_TOKEN", "local").strip() or "local"
     req = urllib.request.Request(
         endpoint,
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
         method="POST",
     )
     try:

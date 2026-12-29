@@ -10,7 +10,7 @@ source for ESP32-P4-WIFI6-Touch-LCD-7B.
 | Path | Purpose |
 | --- | --- |
 | `ESP32-P4-WIFI6-Touch-LCD-7B_FactoryOnly_20261105.bin` | Factory recovery image (full flash @ `0x0`) |
-| `backups/` | Original partition-table backups |
+| `backups/` | Original and current product partition-table backups |
 | `brookesia_master/products/system_monitor/` | Product firmware (ESP-Brookesia System Monitor + AI Voice) |
 
 ## Recovery Image Integrity
@@ -22,7 +22,9 @@ The factory-only binary is an immutable delivery artifact with SHA-256:
 ```
 
 Use the recovery image only for a full-factory restore at `0x0`. It is not
-rebuilt or repackaged by the product build.
+rebuilt or repackaged by the product build. Its partition table uses the
+legacy factory layout (`storage @0x1af0000`), so after restoring it, flash the
+product partition table, app and storage again before running this firmware.
 
 ## Product Firmware
 
