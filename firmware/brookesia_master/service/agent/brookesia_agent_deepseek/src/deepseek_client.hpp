@@ -5,10 +5,11 @@
  */
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
-#include <vector>
 #include <vector>
 
 namespace esp_brookesia::agent::deepseek {
@@ -16,7 +17,8 @@ namespace esp_brookesia::agent::deepseek {
 /**
  * @brief Minimal DeepSeek turn-based client (ASR + chat completions).
  *
- * The client is not thread safe; use it from a single worker task.
+ * Requests are issued from a single worker task. cancel() may be called from
+ * another task (for example the UI Stop button) to abort an in-flight request.
  */
 class Client {
 public:
@@ -40,6 +42,12 @@ public:
 
     void clear_history();
 
+    /** Abort the current request and suppress further requests until clear_cancel(). */
+    void cancel();
+
+    /** Clear the cancellation flag before starting a new turn (worker task only). */
+    void clear_cancel();
+
 private:
     struct Turn {
         std::string role;
@@ -51,11 +59,20 @@ private:
     std::string tts_url() const;
     std::string weather_url() const;
     bool fetch_weather(const std::string &location, std::string &text, std::string &error);
+    bool http_post(
+        const std::string &url, const std::string &api_key, const std::string &content_type,
+        const void *body, size_t body_size, std::string &response, std::string &error,
+        int timeout_ms = 15000, const std::string &request_mode = {}
+    );
 
     std::string base_url_;
     std::string api_key_;
     std::string model_;
     std::vector<Turn> history_;
+
+    std::atomic<bool> cancel_requested_{false};
+    std::mutex request_mutex_;
+    void *active_request_{nullptr};
 };
 
 } // namespace esp_brookesia::agent::deepseek

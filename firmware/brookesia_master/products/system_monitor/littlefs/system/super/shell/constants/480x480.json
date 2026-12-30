@@ -11,9 +11,9 @@
             "overlay": {
                 "metric": {
                     "statusPaddingX": "12dp",
-                    "statusLeftWidth": "140dp",
+                    "statusLeftWidth": "130dp",
                     "statusTitleWidth": "140dp",
-                    "statusRightWidth": "140dp",
+                    "statusRightWidth": "130dp",
                     "statusBatteryWidth": "44dp",
                     "statusClockWidth": "156dp",
                     "statusClockFont": "16sp",

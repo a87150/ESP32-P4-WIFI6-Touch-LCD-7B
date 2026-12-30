@@ -15,6 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "lwip/sockets.h"
 
 #include "brookesia/agent_device_tools/tools.hpp"
 
@@ -114,9 +115,26 @@ void write_wav_header(uint8_t *out, uint32_t data_size)
     write_le32(out + 40, data_size);
 }
 
+struct HttpRequestContext {
+    std::string *response = nullptr;
+    std::atomic<bool> *cancel_requested = nullptr;
+};
+
 esp_err_t http_event_handler(esp_http_client_event_t *evt)
 {
-    auto *response = static_cast<std::string *>(evt->user_data);
+    auto *context = static_cast<HttpRequestContext *>(evt->user_data);
+    if (context == nullptr) {
+        return ESP_OK;
+    }
+    if ((context->cancel_requested != nullptr) && context->cancel_requested->load()) {
+        /* Cancellation may race with connect: close the socket from this task
+         * as soon as it exists so a blocking perform() returns immediately. */
+        const int fd = esp_http_client_get_socket(evt->client);
+        if (fd >= 0) {
+            shutdown(fd, SHUT_RDWR);
+        }
+    }
+    auto *response = context->response;
     if ((evt->event_id == HTTP_EVENT_ON_DATA) && (response != nullptr) && (evt->data != nullptr) &&
             (evt->data_len > 0)) {
         response->append(static_cast<const char *>(evt->data), static_cast<size_t>(evt->data_len));
@@ -124,18 +142,25 @@ esp_err_t http_event_handler(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
-bool http_post(
+} // namespace
+
+bool Client::http_post(
     const std::string &url, const std::string &api_key, const std::string &content_type,
     const void *body, size_t body_size, std::string &response, std::string &error,
-    int timeout_ms = HTTP_TIMEOUT_MS, const std::string &request_mode = {}
+    int timeout_ms, const std::string &request_mode
 )
 {
     response.clear();
+    if (cancel_requested_.load()) {
+        error = "request cancelled";
+        return false;
+    }
 
+    HttpRequestContext context{&response, &cancel_requested_};
     esp_http_client_config_t config = {};
     config.url = url.c_str();
     config.event_handler = http_event_handler;
-    config.user_data = &response;
+    config.user_data = &context;
     config.timeout_ms = timeout_ms;
     config.buffer_size = HTTP_BUFFER_SIZE;
     config.buffer_size_tx = HTTP_BUFFER_SIZE;
@@ -158,10 +183,29 @@ bool http_post(
     }
     esp_http_client_set_post_field(client, static_cast<const char *>(body), static_cast<int>(body_size));
 
-    const esp_err_t err = esp_http_client_perform(client);
+    {
+        std::lock_guard<std::mutex> lock(request_mutex_);
+        active_request_ = client;
+    }
+    /* Check again after publishing the handle: cancel() may have run while
+     * the socket did not exist yet. */
+    esp_err_t err = ESP_FAIL;
+    if (cancel_requested_.load()) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        err = esp_http_client_perform(client);
+    }
+    {
+        std::lock_guard<std::mutex> lock(request_mutex_);
+        active_request_ = nullptr;
+    }
     const int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
 
+    if (cancel_requested_.load()) {
+        error = "request cancelled";
+        return false;
+    }
     if (err != ESP_OK) {
         error = std::string("http request failed: ") + esp_err_to_name(err);
         return false;
@@ -175,6 +219,29 @@ bool http_post(
     }
     return true;
 }
+
+void Client::cancel()
+{
+    cancel_requested_.store(true);
+    std::lock_guard<std::mutex> lock(request_mutex_);
+    if (active_request_ != nullptr) {
+        auto client = static_cast<esp_http_client_handle_t>(active_request_);
+        const int fd = esp_http_client_get_socket(client);
+        if (fd >= 0) {
+            /* shutdown() wakes a thread blocked in send/recv or TLS read without
+             * closing/reusing the descriptor under the worker's feet. The worker
+             * owns cleanup after perform() returns. */
+            shutdown(fd, SHUT_RDWR);
+        }
+    }
+}
+
+void Client::clear_cancel()
+{
+    cancel_requested_.store(false);
+}
+
+namespace {
 
 void add_text_message(cJSON *messages, const char *role, const char *content)
 {

@@ -45,9 +45,10 @@
             "fontSize": "28sp"
         },
         "shell.statusBar": {
-            "bgColor": "${color.surface.base}",
+            "bgColor": "${color.surface.raised}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp"
+            "borderWidth": "1dp",
+            "radius": "16dp"
         },
         "shell.statusBrand": {
             "textColor": "${color.text.default}",

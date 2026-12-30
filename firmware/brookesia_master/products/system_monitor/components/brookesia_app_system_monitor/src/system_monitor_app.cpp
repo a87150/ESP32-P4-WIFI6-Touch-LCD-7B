@@ -523,6 +523,8 @@ std::expected<void, std::string> SystemMonitorApp::on_start(system::core::AppCon
     BROOKESIA_LOG_TRACE_GUARD_WITH_THIS();
 
     context_ = &context;
+    paused_ = false;
+    last_alarm_tick_ = 0;
     load_settings();
     subscribe_actions(context);
     refresh_settings_ui(context);
@@ -558,6 +560,7 @@ std::expected<void, std::string> SystemMonitorApp::on_stop(system::core::AppCont
     action_connections_.clear();
     editing_field_ = EditField::None;
     keyboard_request_id_ = system::core::INVALID_KEYBOARD_REQUEST_ID;
+    paused_ = false;
     context_ = nullptr;
     stop_http();
     stop_udp();

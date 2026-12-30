@@ -701,9 +701,16 @@ void Deepseek::on_shutdown()
         miku_kws_->stop();
     }
 
+    playback_stop_ = true;
     event_generation_++;
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
+    }
+    {
+        auto client = get_client();
+        if (client) {
+            client->cancel();
+        }
     }
     (void)set_listening(false);
     (void)set_speaking(false);
@@ -726,9 +733,16 @@ bool Deepseek::on_sleep()
     if (miku_kws_ != nullptr) {
         miku_kws_->stop();
     }
+    playback_stop_ = true;
     event_generation_++;
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
+    }
+    {
+        auto client = get_client();
+        if (client) {
+            client->cancel();
+        }
     }
     (void)set_listening(false);
     trigger_general_event(GeneralEvent::Slept);
@@ -744,21 +758,30 @@ bool Deepseek::on_wakeup()
             (void)miku_kws_->start();
             miku_kws_->reset();
         }
-        /* A UI wake-up starts a command session. A local Hi Miku detection
-         * queues the matching recording event, so do not reset the PCM buffer
-         * a second time here. */
-        awaiting_wake_ = false;
-        conversation_active_ = true;
+        /* UI WakeUp/resume only re-arms the local Hi Miku spotter. It must not
+         * fabricate an active command turn: no recording or KWS candidate
+         * exists yet. A real command turn starts only after the local spotter
+         * detects and verifies "Hi Miku". */
+        recording_ = false;
+        conversation_active_ = false;
+        awaiting_wake_ = true;
         wake_prompted_ = false;
         follow_up_turn_ = false;
         follow_up_from_command_ = false;
-        /* UI wake-up: the user may press the button instead of saying the
-         * wake word, so the first ASR turn must not require it. */
         local_kws_turn_ = false;
         wake_asr_verified_ = false;
         wake_verify_pending_ = false;
-        wake_detected_us_ = esp_timer_get_time();
-        last_user_activity_us_ = wake_detected_us_;
+        wake_detected_us_ = 0;
+        last_user_activity_us_ = esp_timer_get_time();
+        (void)set_listening(false);
+        {
+            /* Do not let stale audio from the previous session become the
+             * pre-roll of the first wake after resume. */
+            std::lock_guard<std::mutex> lock(preroll_mutex_);
+            preroll_write_pos_ = 0;
+            preroll_total_ = 0;
+            preroll_end_us_ = 0;
+        }
     }
     return true;
 }
@@ -790,7 +813,14 @@ bool Deepseek::on_interrupt_speaking()
     if (event_queue_ != nullptr) {
         xQueueReset(event_queue_);
     }
+    {
+        auto client = get_client();
+        if (client) {
+            client->cancel();
+        }
+    }
     (void)set_listening(false);
+    (void)set_speaking(false);
     {
         std::lock_guard<std::mutex> lock(preroll_mutex_);
         preroll_write_pos_ = 0;
@@ -824,6 +854,12 @@ void Deepseek::on_afe_event(service::dataflow::AudioAfeEvent event)
     }
     ev.generation = event_generation_.load();
     (void)xQueueSend(event_queue_, &ev, 0);
+    if ((ev.type == EventType::WakeStart) && interrupt_.load()) {
+        auto client = get_client();
+        if (client) {
+            client->cancel();
+        }
+    }
 }
 
 bool Deepseek::on_encoder_data_ready(const uint8_t *data, size_t data_size)
@@ -1170,6 +1206,19 @@ void Deepseek::worker_loop()
 
                 const size_t wake_bytes = wake_preroll_seed_bytes_;
                 auto client = get_client();
+                if (client) {
+                    client->clear_cancel();
+                }
+                /* Stop/sleep may have raced begin_recording(). Their callback
+                 * bumped event_generation_ before cancelling the client, so
+                 * abort this candidate without discarding a newer wake event. */
+                if (!running_.load() || (event.generation != event_generation_.load())) {
+                    recording_ = false;
+                    interrupt_ = true;
+                    worker_busy_ = false;
+                    ESP_LOGI(TAG, "Wake candidate cancelled before verification");
+                    break;
+                }
                 std::string wake_text;
                 std::string wake_error;
                 bool request_ok = false;
@@ -1188,8 +1237,15 @@ void Deepseek::worker_loop()
                 const bool verified = request_ok && has_strong_wake_word(wake_text);
                 if (interrupt_.load() || !running_.load() ||
                         (event.generation != event_generation_.load())) {
+                    /* Stop/sleep already reset the standby state and may have
+                     * queued a newer WakeStart after the generation bump. Do
+                     * not reset the queue here or that new wake would be lost. */
                     ESP_LOGI(TAG, "Wake verification cancelled");
-                    discard_wake_candidate();
+                    wake_verify_pending_ = false;
+                    wake_asr_verified_ = false;
+                    recording_ = false;
+                    worker_busy_ = false;
+                    interrupt_ = true;
                     break;
                 }
                 if (!verified) {
@@ -1262,7 +1318,11 @@ void Deepseek::worker_loop()
                         if (interrupt_.load() || !running_.load() ||
                                 (event.generation != event_generation_.load())) {
                             ESP_LOGI(TAG, "Wake command grace cancelled");
-                            discard_wake_candidate();
+                            wake_verify_pending_ = false;
+                            wake_asr_verified_ = false;
+                            recording_ = false;
+                            worker_busy_ = false;
+                            interrupt_ = true;
                             break;
                         }
                     }
@@ -1935,6 +1995,14 @@ void Deepseek::process_utterance()
         return;
     }
 
+    client->clear_cancel();
+    if (interrupt_.load()) {
+        /* Stop raced the clear; never upload a cancelled turn. */
+        ESP_LOGI(TAG, "Turn interrupted before ASR; returning to wake word");
+        end_conversation("");
+        return;
+    }
+
     std::string text;
     std::string error;
     asr_start_us_ = esp_timer_get_time();
@@ -1952,12 +2020,19 @@ void Deepseek::process_utterance()
             attempt + 1, NETWORK_RETRY_COUNT, NETWORK_RETRY_DELAY_MS
         );
         (void)set_agent_speaking_text("网络重连中，请稍候");
-        vTaskDelay(pdMS_TO_TICKS(NETWORK_RETRY_DELAY_MS));
+        for (uint32_t waited = 0; (waited < NETWORK_RETRY_DELAY_MS) && !interrupt_.load(); waited += 50) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
         if (interrupt_.load()) {
             ESP_LOGI(TAG, "Turn interrupted while waiting for network");
             end_conversation("");
             return;
         }
+    }
+    if (interrupt_.load()) {
+        ESP_LOGI(TAG, "Turn interrupted during ASR; returning to wake word");
+        end_conversation("");
+        return;
     }
     if (!asr_ok) {
         ESP_LOGE(TAG, "ASR failed: %s", error.c_str());
@@ -2086,12 +2161,19 @@ void Deepseek::process_utterance()
             attempt + 1, NETWORK_RETRY_COUNT, NETWORK_RETRY_DELAY_MS
         );
         (void)set_agent_speaking_text("网络重连中，请稍候");
-        vTaskDelay(pdMS_TO_TICKS(NETWORK_RETRY_DELAY_MS));
+        for (uint32_t waited = 0; (waited < NETWORK_RETRY_DELAY_MS) && !interrupt_.load(); waited += 50) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
         if (interrupt_.load()) {
             ESP_LOGI(TAG, "Turn interrupted while waiting for network");
             end_conversation("");
             return;
         }
+    }
+    if (interrupt_.load()) {
+        ESP_LOGI(TAG, "Turn interrupted during chat; returning to wake word");
+        end_conversation("");
+        return;
     }
     if (!chat_ok) {
         ESP_LOGE(TAG, "Chat failed: %s", error.c_str());
@@ -2164,7 +2246,9 @@ void Deepseek::play_tts(const std::string &text)
     std::vector<uint8_t> pcm;
     std::string error;
     if (!client->synthesize(text, pcm, error)) {
-        ESP_LOGE(TAG, "PC TTS failed: %s", error.c_str());
+        if (!interrupt_.load()) {
+            ESP_LOGE(TAG, "PC TTS failed: %s", error.c_str());
+        }
         return;
     }
     if (pcm.empty()) {
@@ -2392,6 +2476,9 @@ void Deepseek::play_tts_pipelined(const std::string &text)
         std::vector<uint8_t> pcm;
         std::string error;
         if (!client->synthesize(sentence, pcm, error)) {
+            if (interrupt_.load() || playback_stop_.load()) {
+                break;
+            }
             ESP_LOGW(TAG, "PC TTS failed for sentence: %s", error.c_str());
             continue;
         }

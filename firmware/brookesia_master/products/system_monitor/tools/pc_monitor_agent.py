@@ -872,11 +872,19 @@ try {
 # use an initial prompt (that would let noise echo a fake "Hi Miku").
 _WAKE_NEAR_RE = re.compile(r"\b(?:hi|hey|hai|high|hei)[,\s]+([A-Za-z]+)", re.IGNORECASE)
 _WAKE_MIKU_SKELETONS = frozenset({"mk", "mkl", "mg", "mgl", "nk", "nkl"})
+# Common names that collapse to the same consonant skeleton as "Miku" but are
+# clearly not the wake phrase. Keep them rejected even on a phonetic false hit.
+_WAKE_MIKU_HARD_NEGATIVES = frozenset({
+    "mac", "mack", "mackey", "mic", "mick", "mickey", "mike",
+    "nico", "nick", "nikki",
+})
 
 
 def _wake_miku_near_miss(word: str) -> bool:
     letters = re.sub(r"[^a-z]", "", word.lower())
     if len(letters) < 3:
+        return False
+    if letters in _WAKE_MIKU_HARD_NEGATIVES:
         return False
     letters = letters.translate(str.maketrans({"c": "k", "q": "k"}))
     skeleton = []

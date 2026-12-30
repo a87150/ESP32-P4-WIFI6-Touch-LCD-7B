@@ -66,9 +66,9 @@
             },
             "placement": {
                 "mode": "absolute",
-                "x": 0,
+                "x": "12dp",
                 "y": "${constant.ui.overlay.metric.statusBarExpandedY}",
-                "width": "match",
+                "width": "${expr(${env.widthDp} - 24dp)}",
                 "height": "${constant.ui.overlay.metric.topBarHeight}"
             },
             "bindings": {
