@@ -11,7 +11,7 @@
         "crossAlign": "center"
     },
     "style": {
-        "bgColor": "#fafbfc",
+        "bgColor": "#F2F2F7",
         "padding": 0
     },
     "children": [

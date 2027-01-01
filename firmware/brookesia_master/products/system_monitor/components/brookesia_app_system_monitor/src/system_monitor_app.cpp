@@ -1171,18 +1171,18 @@ std::expected<void, std::string> SystemMonitorApp::on_timer(
         color_updates.push_back(gui::BindingValueUpdate{
             .absolute_path = path,
             .key = "indicator_color",
-            .value = alarm ? "#ef4444" : normal_color,
+            .value = alarm ? "#FF453A" : normal_color,
         });
         color_updates.push_back(gui::BindingValueUpdate{
             .absolute_path = path,
             .key = "indicator_gradient",
-            .value = alarm ? "#b91c1c" : normal_color,
+            .value = alarm ? "#D70015" : normal_color,
         });
     };
-    add_arc_color(PATH_CPU_ARC, cpu_alarm, "#22d3ee");
-    add_arc_color(PATH_MEM_ARC, mem_alarm, "#34d399");
-    add_arc_color(PATH_DISK_ARC, disk_alarm, "#f59e0b");
-    add_arc_color(PATH_GPU_ARC, gpu_alarm, "#a78bfa");
+    add_arc_color(PATH_CPU_ARC, cpu_alarm, "#64D2FF");
+    add_arc_color(PATH_MEM_ARC, mem_alarm, "#30D158");
+    add_arc_color(PATH_DISK_ARC, disk_alarm, "#FF9F0A");
+    add_arc_color(PATH_GPU_ARC, gpu_alarm, "#BF5AF2");
     auto color_result = context.gui().set_binding_values(color_updates);
     if (!color_result && !path_warned.exchange(true)) {
         BROOKESIA_LOGW("SystemMonitor alarm color update failed: %1%", color_result.error());

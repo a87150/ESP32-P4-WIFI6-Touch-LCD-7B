@@ -6,7 +6,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#05070c"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -51,7 +51,7 @@
                             "type": "label",
                             "id": "title",
                             "style": {
-                                "textColor": "#e6edf7",
+                                "textColor": "#F2F2F7",
                                 "fontSize": "${constant.sysmon.font.title}"
                             },
                             "labelProps": {
@@ -83,7 +83,7 @@
                                     "type": "label",
                                     "id": "link_state",
                                     "style": {
-                                        "textColor": "#fbbf24",
+                                        "textColor": "#FFD60A",
                                         "fontSize": "${constant.sysmon.font.status}"
                                     },
                                     "labelProps": {
@@ -105,7 +105,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#1b2740",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "10dp",
                                         "borderWidth": "0dp"
                                     },
@@ -130,7 +130,7 @@
                                                 "text": "设置"
                                             },
                                             "style": {
-                                                "textColor": "#c7d3e6",
+                                                "textColor": "#D1D1D6",
                                                 "fontSize": "${constant.sysmon.font.status}"
                                             },
                                             "placement": {
@@ -169,7 +169,7 @@
                                 "type": "none"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "10dp"
                             },
@@ -183,7 +183,7 @@
                                     "type": "label",
                                     "id": "cpu_name",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.name}",
                                         "textAlign": "center"
                                     },
@@ -207,14 +207,14 @@
                                         "max": 100
                                     },
                                     "style": {
-                                        "bgColor": "#0f1624",
-                                        "arcColor": "#1a2333",
+                                        "bgColor": "#1C1C1E",
+                                        "arcColor": "#2C2C2E",
                                         "arcWidth": "12dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "arcColor": "#22d3ee",
-                                            "arcGradientColor": "#6366f1",
+                                            "arcColor": "#64D2FF",
+                                            "arcGradientColor": "#5E5CE6",
                                             "arcWidth": "12dp",
                                             "arcRounded": true,
                                             "arcGradientSegments": 40
@@ -254,7 +254,7 @@
                                             "type": "label",
                                             "id": "cpu_value",
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.value}",
                                                 "textAlign": "center"
                                             },
@@ -269,7 +269,7 @@
                                             "type": "label",
                                             "id": "cpu_temp",
                                             "style": {
-                                                "textColor": "#8b97ad",
+                                                "textColor": "#8E8E93",
                                                 "fontSize": "${constant.sysmon.font.detail}",
                                                 "textAlign": "center"
                                             },
@@ -286,7 +286,7 @@
                                     "type": "label",
                                     "id": "cpu_detail",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.detail}",
                                         "textAlign": "center"
                                     },
@@ -310,7 +310,7 @@
                                 "type": "none"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "10dp"
                             },
@@ -324,7 +324,7 @@
                                     "type": "label",
                                     "id": "mem_name",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.name}",
                                         "textAlign": "center"
                                     },
@@ -348,14 +348,14 @@
                                         "max": 100
                                     },
                                     "style": {
-                                        "bgColor": "#0f1624",
-                                        "arcColor": "#1a2333",
+                                        "bgColor": "#1C1C1E",
+                                        "arcColor": "#2C2C2E",
                                         "arcWidth": "12dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "arcColor": "#34d399",
-                                            "arcGradientColor": "#0ea5e9",
+                                            "arcColor": "#30D158",
+                                            "arcGradientColor": "#0A84FF",
                                             "arcWidth": "12dp",
                                             "arcRounded": true,
                                             "arcGradientSegments": 40
@@ -395,7 +395,7 @@
                                             "type": "label",
                                             "id": "mem_value",
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.value}",
                                                 "textAlign": "center"
                                             },
@@ -412,7 +412,7 @@
                                     "type": "label",
                                     "id": "mem_detail",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.detail}",
                                         "textAlign": "center"
                                     },
@@ -436,7 +436,7 @@
                                 "type": "none"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "10dp"
                             },
@@ -450,7 +450,7 @@
                                     "type": "label",
                                     "id": "disk_name",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.name}",
                                         "textAlign": "center"
                                     },
@@ -474,14 +474,14 @@
                                         "max": 100
                                     },
                                     "style": {
-                                        "bgColor": "#0f1624",
-                                        "arcColor": "#1a2333",
+                                        "bgColor": "#1C1C1E",
+                                        "arcColor": "#2C2C2E",
                                         "arcWidth": "12dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "arcColor": "#fbbf24",
-                                            "arcGradientColor": "#f97316",
+                                            "arcColor": "#FFD60A",
+                                            "arcGradientColor": "#FF9F0A",
                                             "arcWidth": "12dp",
                                             "arcRounded": true,
                                             "arcGradientSegments": 40
@@ -521,7 +521,7 @@
                                             "type": "label",
                                             "id": "disk_value",
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.value}",
                                                 "textAlign": "center"
                                             },
@@ -538,7 +538,7 @@
                                     "type": "label",
                                     "id": "disk_detail",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.detail}",
                                         "textAlign": "center"
                                     },
@@ -562,7 +562,7 @@
                                 "type": "none"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "10dp"
                             },
@@ -576,7 +576,7 @@
                                     "type": "label",
                                     "id": "gpu_name",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.name}",
                                         "textAlign": "center"
                                     },
@@ -600,14 +600,14 @@
                                         "max": 100
                                     },
                                     "style": {
-                                        "bgColor": "#0f1624",
-                                        "arcColor": "#1a2333",
+                                        "bgColor": "#1C1C1E",
+                                        "arcColor": "#2C2C2E",
                                         "arcWidth": "12dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "arcColor": "#a78bfa",
-                                            "arcGradientColor": "#ec4899",
+                                            "arcColor": "#BF5AF2",
+                                            "arcGradientColor": "#FF375F",
                                             "arcWidth": "12dp",
                                             "arcRounded": true,
                                             "arcGradientSegments": 40
@@ -647,7 +647,7 @@
                                             "type": "label",
                                             "id": "gpu_value",
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.value}",
                                                 "textAlign": "center"
                                             },
@@ -665,7 +665,7 @@
                                                 "text": "GPU -- C"
                                             },
                                             "style": {
-                                                "textColor": "#8b97ad",
+                                                "textColor": "#8E8E93",
                                                 "fontSize": "${constant.sysmon.font.detail}",
                                                 "textAlign": "center"
                                             },
@@ -679,7 +679,7 @@
                                     "type": "label",
                                     "id": "gpu_detail",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.detail}",
                                         "textAlign": "center"
                                     },
@@ -726,7 +726,7 @@
                                 "gap": "12dp"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "12dp"
                             },
@@ -756,7 +756,7 @@
                                             "type": "label",
                                             "id": "net_title",
                                             "style": {
-                                                "textColor": "#8b97ad",
+                                                "textColor": "#8E8E93",
                                                 "fontSize": "${constant.sysmon.font.detail}"
                                             },
                                             "labelProps": {
@@ -772,7 +772,7 @@
                                             "type": "label",
                                             "id": "net_down",
                                             "style": {
-                                                "textColor": "#38bdf8",
+                                                "textColor": "#64D2FF",
                                                 "fontSize": "${constant.sysmon.font.net}"
                                             },
                                             "labelProps": {
@@ -788,7 +788,7 @@
                                             "type": "label",
                                             "id": "net_up",
                                             "style": {
-                                                "textColor": "#c084fc",
+                                                "textColor": "#BF5AF2",
                                                 "fontSize": "${constant.sysmon.font.net}"
                                             },
                                             "labelProps": {
@@ -822,7 +822,7 @@
                                             "type": "label",
                                             "id": "io_title",
                                             "style": {
-                                                "textColor": "#8b97ad",
+                                                "textColor": "#8E8E93",
                                                 "fontSize": "${constant.sysmon.font.detail}"
                                             },
                                             "labelProps": {
@@ -838,7 +838,7 @@
                                             "type": "label",
                                             "id": "io_read",
                                             "style": {
-                                                "textColor": "#34d399",
+                                                "textColor": "#30D158",
                                                 "fontSize": "${constant.sysmon.font.net}"
                                             },
                                             "labelProps": {
@@ -854,7 +854,7 @@
                                             "type": "label",
                                             "id": "io_write",
                                             "style": {
-                                                "textColor": "#fbbf24",
+                                                "textColor": "#FFD60A",
                                                 "fontSize": "${constant.sysmon.font.net}"
                                             },
                                             "labelProps": {
@@ -881,7 +881,7 @@
                                 "gap": "4dp"
                             },
                             "style": {
-                                "bgColor": "#0f1624",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.sysmon.layout.cardRadius}",
                                 "padding": "12dp"
                             },
@@ -895,7 +895,7 @@
                                     "type": "label",
                                     "id": "hint_title",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.detail}"
                                     },
                                     "labelProps": {
@@ -911,7 +911,7 @@
                                     "type": "label",
                                     "id": "hint_line1",
                                     "style": {
-                                        "textColor": "#e6edf7",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.sysmon.font.name}"
                                     },
                                     "labelProps": {
@@ -927,7 +927,7 @@
                                     "type": "label",
                                     "id": "hint_line2",
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.caption}"
                                     },
                                     "labelProps": {

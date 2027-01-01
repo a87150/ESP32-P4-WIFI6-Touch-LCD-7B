@@ -227,7 +227,7 @@
                                 "flexFlow": "column",
                                 "mainAlign": "start",
                                 "crossAlign": "stretch",
-                                "gap": "12dp"
+                                "gap": "14dp"
                             },
                             "style": {
                                 "padding": 0

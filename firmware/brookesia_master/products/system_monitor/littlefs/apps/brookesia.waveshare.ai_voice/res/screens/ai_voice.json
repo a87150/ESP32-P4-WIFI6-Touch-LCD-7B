@@ -6,7 +6,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#070b14"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -120,7 +120,7 @@
                                 "text": "启动中…"
                             },
                             "style": {
-                                "textColor": "#8fa3bf",
+                                "textColor": "#8E8E93",
                                 "fontSize": "${constant.ai.font.status}",
                                 "font": "${font.zh_CN}"
                             },
@@ -143,7 +143,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#3a1b1b",
+                                "bgColor": "#3A1C1C",
                                 "radius": "${constant.ai.layout.headerButtonRadius}",
                                 "borderWidth": "0dp",
                                 "opacity": 220
@@ -169,7 +169,7 @@
                                         "text": "停止"
                                     },
                                     "style": {
-                                        "textColor": "#f0b8b8",
+                                        "textColor": "#FF9F9A",
                                         "fontSize": "${constant.ai.font.headerButton}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -191,7 +191,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#1b2740",
+                                "bgColor": "#2C2C2E",
                                 "radius": "${constant.ai.layout.headerButtonRadius}",
                                 "borderWidth": "0dp",
                                 "opacity": 220
@@ -217,7 +217,7 @@
                                         "text": "设置"
                                     },
                                     "style": {
-                                        "textColor": "#c7d3e6",
+                                        "textColor": "#D1D1D6",
                                         "fontSize": "${constant.ai.font.headerButton}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -262,10 +262,10 @@
                         "gap": "${constant.ai.layout.cardGap}"
                     },
                     "style": {
-                        "bgColor": "#0d1626",
+                        "bgColor": "#1C1C1E",
                         "radius": "${constant.ai.layout.cardRadius}",
                         "borderWidth": "1dp",
-                        "borderColor": "#1b2740",
+                        "borderColor": "#2C2C2E",
                         "padding": "${constant.ai.layout.cardPadding}",
                         "opacity": 205
                     },
@@ -285,7 +285,7 @@
                                 "text": ""
                             },
                             "style": {
-                                "textColor": "#8fa3bf",
+                                "textColor": "#8E8E93",
                                 "fontSize": "${constant.ai.font.user}",
                                 "font": "${font.zh_CN}"
                             },
@@ -308,7 +308,7 @@
                                 "text": "说「Hi Miku」唤醒，之后可以连续对话"
                             },
                             "style": {
-                                "textColor": "#f4f7fd",
+                                "textColor": "#FFFFFF",
                                 "fontSize": "${constant.ai.font.agent}",
                                 "font": "${font.zh_CN}"
                             },
@@ -347,7 +347,7 @@
                                 "text": "回答后可以直接追问；没说话就回到待唤醒"
                             },
                             "style": {
-                                "textColor": "#6b7a90",
+                                "textColor": "#636366",
                                 "fontSize": "${constant.ai.font.hint}",
                                 "font": "${font.zh_CN}"
                             },

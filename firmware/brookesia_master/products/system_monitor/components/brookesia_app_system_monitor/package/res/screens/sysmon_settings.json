@@ -6,7 +6,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#070b14"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -60,7 +60,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#1b2740",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -85,7 +85,7 @@
                                         "text": "返回"
                                     },
                                     "style": {
-                                        "textColor": "#c7d3e6",
+                                        "textColor": "#D1D1D6",
                                         "fontSize": "${constant.sysmon.font.status}"
                                     },
                                     "placement": {
@@ -106,7 +106,7 @@
                                 "text": "服务器设置"
                             },
                             "style": {
-                                "textColor": "#e6edf7",
+                                "textColor": "#F2F2F7",
                                 "fontSize": "${constant.sysmon.font.title}"
                             },
                             "placement": {
@@ -128,10 +128,10 @@
                         "gap": "14dp"
                     },
                     "style": {
-                        "bgColor": "#0f1624",
+                        "bgColor": "#1C1C1E",
                         "radius": "${constant.sysmon.layout.cardRadius}",
                         "borderWidth": "1dp",
-                        "borderColor": "#1b2740",
+                        "borderColor": "#2C2C2E",
                         "padding": "20dp"
                     },
                     "placement": {
@@ -150,7 +150,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "12dp",
                                 "borderWidth": "0dp",
                                 "padding": "16dp"
@@ -178,7 +178,7 @@
                                         "text": "服务器 IP"
                                     },
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.status}"
                                     },
                                     "placement": {
@@ -216,7 +216,7 @@
                                                 "text": ""
                                             },
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.status}"
                                             },
                                             "bindings": {
@@ -242,7 +242,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "12dp",
                                 "borderWidth": "0dp",
                                 "padding": "16dp"
@@ -270,7 +270,7 @@
                                         "text": "端口"
                                     },
                                     "style": {
-                                        "textColor": "#8b97ad",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.sysmon.font.status}"
                                     },
                                     "placement": {
@@ -308,7 +308,7 @@
                                                 "text": ""
                                             },
                                             "style": {
-                                                "textColor": "#e6edf7",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.sysmon.font.status}"
                                             },
                                             "bindings": {
@@ -336,7 +336,7 @@
                         "text": "填写电脑 IP 和端口；AI 对话与系统监控共用此地址"
                     },
                     "style": {
-                        "textColor": "#6b7a90",
+                        "textColor": "#636366",
                         "fontSize": "${constant.sysmon.font.caption}"
                     },
                     "bindings": {

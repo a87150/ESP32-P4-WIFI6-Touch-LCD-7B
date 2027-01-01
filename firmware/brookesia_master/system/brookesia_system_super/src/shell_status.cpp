@@ -319,7 +319,7 @@ void ShellApp::set_status_wifi_state(bool visible, bool connected)
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_WIFI_PATH,
         .key = "wifi_tint",
-        .value = connected ? "#5fd28a" : "#9b9b9b",
+        .value = connected ? "#34C759" : "#8E8E93",
     });
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {
@@ -349,7 +349,7 @@ void ShellApp::set_status_wifi_level(int level)
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_WIFI_PATH,
         .key = "wifi_tint",
-        .value = "#5fd28a",
+        .value = "#34C759",
     });
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {

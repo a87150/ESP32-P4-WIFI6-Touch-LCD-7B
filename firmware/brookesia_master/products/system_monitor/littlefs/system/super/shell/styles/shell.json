@@ -12,33 +12,33 @@
         },
         "shell.pageTitle": {
             "textColor": "${color.text.default}",
-            "fontSize": "28sp"
+            "fontSize": "32sp"
         },
         "shell.subtitle": {
             "textColor": "${color.text.muted}",
-            "fontSize": "11sp"
+            "fontSize": "13sp"
         },
         "shell.card": {
             "bgColor": "${color.surface.base}",
             "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
-            "radius": "12dp"
+            "radius": "22dp"
         },
         "shell.cardTitle": {
             "textColor": "${color.text.default}",
-            "fontSize": "14sp"
+            "fontSize": "17sp"
         },
         "shell.caption": {
             "textColor": "${color.text.muted}",
-            "fontSize": "11sp"
+            "fontSize": "12sp"
         },
         "shell.bodyMuted": {
             "textColor": "${color.text.muted}",
-            "fontSize": "14sp"
+            "fontSize": "15sp"
         },
         "shell.metricValue": {
             "textColor": "${color.text.default}",
-            "fontSize": "26sp"
+            "fontSize": "28sp"
         },
         "shell.chart": {
             "textColor": "${color.primary.fill}",
@@ -48,56 +48,57 @@
             "bgColor": "${color.surface.raised}",
             "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
-            "radius": "16dp"
+            "radius": "18dp"
         },
         "shell.statusBrand": {
             "textColor": "${color.text.default}",
-            "fontSize": "12sp"
+            "fontSize": "13sp"
         },
         "shell.statusTitle": {
             "textColor": "${color.text.muted}",
-            "fontSize": "14sp"
+            "fontSize": "15sp"
         },
         "shell.statusTiny": {
             "textColor": "${color.text.default}",
-            "fontSize": "10sp"
+            "fontSize": "11sp"
         },
         "shell.statusTinyMuted": {
             "textColor": "${color.text.muted}",
             "fontSize": "10sp"
         },
         "shell.statusPill": {
-            "bgColor": "${color.border.strong}",
-            "radius": "9dp"
+            "bgColor": "${color.primary.fill}",
+            "radius": "16dp"
         },
         "shell.pillText": {
-            "textColor": "${color.text.inverse}",
-            "fontSize": "10sp"
+            "textColor": "${color.primary.on}",
+            "fontSize": "11sp"
         },
         "shell.navBar": {
             "bgColor": "${color.surface.base}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp"
+            "borderWidth": "1dp",
+            "radius": "24dp"
         },
         "shell.navButton": {
             "bgColor": "${color.surface.muted}",
-            "radius": "8dp"
+            "radius": "12dp"
         },
         "shell.navButtonActive": {
             "bgColor": "${color.info.soft}",
-            "radius": "8dp"
+            "radius": "12dp"
         },
         "shell.closeButton": {
-            "bgColor": "${color.text.default}",
-            "radius": "8dp"
+            "bgColor": "${color.danger.fill}",
+            "radius": "22dp"
         },
         "shell.closeButtonLabel": {
-            "textColor": "${color.text.inverse}",
-            "fontSize": "12sp"
+            "textColor": "${color.danger.on}",
+            "fontSize": "18sp"
         },
         "shell.edgeHandle": {
             "bgColor": "${color.primary.fill}",
-            "radius": "10dp",
+            "radius": "18dp",
             "opacity": 230
         },
         "shell.edgeHandleLabel": {
@@ -114,103 +115,103 @@
             "bgColor": "${color.surface.base}",
             "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
-            "radius": "13dp"
+            "radius": "21dp"
         },
         "shell.chipActive": {
             "bgColor": "${color.primary.fill}",
-            "radius": "13dp"
+            "radius": "21dp"
         },
         "shell.chipLabel": {
             "textColor": "${color.text.muted}",
-            "fontSize": "11sp"
+            "fontSize": "14sp"
         },
         "shell.chipActiveLabel": {
             "textColor": "${color.primary.on}",
-            "fontSize": "11sp"
+            "fontSize": "14sp"
         },
         "shell.launcherAppButton": {
             "bgColor": "",
             "borderWidth": "0dp",
-            "radius": "18dp"
+            "radius": "24dp"
         },
         "shell.launcherIconTile": {
             "bgColor": "",
             "borderWidth": "0dp",
-            "radius": "16dp",
+            "radius": "24dp",
             "clipCorner": true
         },
         "shell.launcherAppLabel": {
             "textColor": "${color.text.default}",
-            "fontSize": "12sp"
+            "fontSize": "14sp"
         },
         "shell.launcherFallbackIcon": {
             "textColor": "${color.primary.fill}",
-            "fontSize": "28sp"
+            "fontSize": "30sp"
         },
         "shell.gestureIndicatorBar": {
             "bgColor": "${color.text.muted}",
             "opacity": 144,
-            "radius": "3dp"
+            "radius": "4dp"
         },
         "shell.debugPanel": {
             "bgColor": "${color.bg.overlay}",
             "borderColor": "${color.border.strong}",
             "borderWidth": "1dp",
-            "radius": "6dp",
-            "padding": "6dp",
+            "radius": "14dp",
+            "padding": "8dp",
             "opacity": "${constant.ui.overlay.metric.debugOverlayOpacity}"
         },
         "shell.debugTitle": {
-            "textColor": "#f8fafc",
+            "textColor": "#FFFFFF",
             "fontSize": "${constant.ui.overlay.metric.debugTitleFont}"
         },
         "shell.debugText": {
-            "textColor": "#f8fafc",
+            "textColor": "#FFFFFF",
             "fontSize": "${constant.ui.overlay.metric.debugTextFont}"
         },
         "shell.debugMetricChip": {
-            "bgColor": "#111827",
-            "radius": "4dp",
-            "paddingLeft": "3dp",
-            "paddingRight": "3dp"
+            "bgColor": "#2C2C2E",
+            "radius": "6dp",
+            "paddingLeft": "4dp",
+            "paddingRight": "4dp"
         },
         "shell.debugMetricText": {
-            "textColor": "#f8fafc",
+            "textColor": "#FFFFFF",
             "fontSize": "${constant.ui.overlay.metric.debugTextFont}"
         },
         "shell.keyboardBackdrop": {
             "bgColor": "${color.bg.overlay}",
-            "opacity": 96
+            "opacity": 112
         },
         "shell.keyboardPanel": {
+            "bgColor": "${color.bg.keyboard}",
+            "borderColor": "${color.bg.keyboard}",
+            "borderWidth": "0dp",
+            "radius": "24dp"
+        },
+        "shell.keyboardInput": {
             "bgColor": "${color.surface.base}",
             "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
-            "radius": "18dp"
-        },
-        "shell.keyboardInput": {
-            "bgColor": "${color.surface.muted}",
-            "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "12dp",
+            "radius": "16dp",
             "textColor": "${color.text.default}"
         },
         "shell.keyboardInputField": {
-            "bgColor": "${color.surface.base}",
+            "bgColor": "",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "10dp",
+            "borderWidth": "0dp",
+            "radius": "0dp",
             "textColor": "${color.text.default}"
         },
         "shell.keyboardEyeButton": {
-            "bgColor": "${color.surface.base}",
-            "radius": "10dp"
+            "bgColor": "",
+            "radius": "0dp"
         },
         "shell.keyboardKeyDefault": {
-            "bgColor": "${color.surface.base}",
+            "bgColor": "${color.surface.raised}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "8dp",
+            "borderWidth": "0dp",
+            "radius": "10dp",
             "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
@@ -219,38 +220,38 @@
             }
         },
         "shell.keyboardKeySpecial": {
-            "bgColor": "${color.surface.base}",
+            "bgColor": "${color.surface.muted}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "8dp",
+            "borderWidth": "0dp",
+            "radius": "10dp",
             "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.surface.muted}"
+                    "bgColor": "${color.border.strong}"
                 }
             }
         },
         "shell.keyboardKeyMode": {
             "bgColor": "${color.surface.muted}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "8dp",
+            "borderWidth": "0dp",
+            "radius": "10dp",
             "textColor": "${color.text.default}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.surface.muted}"
+                    "bgColor": "${color.border.strong}"
                 }
             }
         },
         "shell.keyboardKeyAction": {
             "bgColor": "${color.info.fill}",
             "borderColor": "${color.info.fill}",
-            "borderWidth": "1dp",
-            "radius": "8dp",
+            "borderWidth": "0dp",
+            "radius": "10dp",
             "textColor": "${color.info.on}",
             "stateStyles": {
                 "pressed": {
-                    "bgColor": "${color.info.fill}",
+                    "bgColor": "${color.primary.hover}",
                     "textColor": "${color.info.on}"
                 }
             }
@@ -258,18 +259,18 @@
         "shell.keyboardKeyDisabled": {
             "bgColor": "${color.border.default}",
             "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "8dp",
+            "borderWidth": "0dp",
+            "radius": "10dp",
             "textColor": "${color.text.subtle}",
             "opacity": 128
         },
         "shell.messageDialogBackdrop": {
             "bgColor": "${color.bg.overlay}",
-            "opacity": 80
+            "opacity": 104
         },
         "system.appOverlayLaunchBackdrop": {
             "bgColor": "${color.bg.overlay}",
-            "opacity": 88
+            "opacity": 96
         },
         "system.appOverlayLaunchSurface": {
             "bgColor": "${color.surface.base}",
@@ -300,11 +301,12 @@
             "padding": "16dp"
         },
         "shell.messageDialogPanel": {
-            "bgColor": "${color.surface.base}",
+            "bgColor": "${color.surface.raised}",
             "borderColor": "${color.border.default}",
             "borderWidth": "1dp",
-            "radius": "18dp",
-            "shadowWidth": "18dp",
+            "radius": "24dp",
+            "padding": "20dp",
+            "shadowWidth": "24dp",
             "shadowColor": "${color.bg.overlay}"
         },
         "shell.messageDialogText": {
@@ -319,12 +321,18 @@
         },
         "shell.messageDialogButton": {
             "bgColor": "${color.surface.muted}",
-            "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "8dp"
+            "borderColor": "${color.surface.muted}",
+            "borderWidth": "0dp",
+            "radius": "12dp",
+            "stateStyles": {
+                "pressed": {
+                    "bgColor": "${color.primary.soft}"
+                }
+            }
         },
         "shell.messageDialogButtonLabel": {
-            "textColor": "${color.text.default}"
+            "textColor": "${color.primary.fill}",
+            "fontSize": "15sp"
         }
     }
 }

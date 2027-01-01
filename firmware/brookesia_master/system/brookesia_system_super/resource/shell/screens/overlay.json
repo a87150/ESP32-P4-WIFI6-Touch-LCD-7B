@@ -276,7 +276,7 @@
                             "imageProps": {
                                 "src": "${image.icon.wifi_level3}",
                                 "innerAlign": "contain",
-                                "recolor": "#5fd28a"
+                                "recolor": "#34C759"
                             },
                             "placement": {
                                 "mode": "flow",
@@ -297,7 +297,7 @@
                             "imageProps": {
                                 "src": "${image.icon.bt}",
                                 "innerAlign": "contain",
-                                "recolor": "#9b9b9b"
+                                "recolor": "#8E8E93"
                             },
                             "placement": {
                                 "mode": "flow",

@@ -19,7 +19,7 @@
             }
         ],
         "style": {
-            "padding": "14dp"
+            "padding": "16dp"
         },
         "styleRefs": [
             "shell.card"
@@ -34,7 +34,7 @@
         "placement": {
             "mode": "relative",
             "width": "match",
-            "height": "96dp"
+            "height": "100dp"
         },
         "children": [
             {
@@ -75,8 +75,8 @@
                         ],
                         "placement": {
                             "mode": "relative",
-                            "width": "56dp",
-                            "height": "56dp"
+                            "width": "60dp",
+                            "height": "60dp"
                         },
                         "children": [
                             {

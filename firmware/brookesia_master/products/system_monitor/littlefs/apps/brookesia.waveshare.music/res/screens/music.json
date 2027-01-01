@@ -6,7 +6,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#070b14"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -48,16 +48,16 @@
                         "gap": "${constant.music.layout.cardGap}"
                     },
                     "style": {
-                        "bgColor": "#0d1626",
+                        "bgColor": "#1C1C1E",
                         "radius": "${constant.music.layout.cardRadius}",
                         "borderWidth": "1dp",
-                        "borderColor": "#1b2740",
+                        "borderColor": "#2C2C2E",
                         "padding": "${constant.music.layout.cardPadding}",
-                        "bgGradientColor": "#152039",
+                        "bgGradientColor": "#2C2C2E",
                         "bgGradientDirection": "vertical",
                         "bgGradientStop": 140,
                         "shadowWidth": "18dp",
-                        "shadowColor": "#05080f",
+                        "shadowColor": "#000000",
                         "shadowOffsetY": "6dp"
                     },
                     "placement": {
@@ -113,7 +113,7 @@
                                         "text": "音乐播放器"
                                     },
                                     "style": {
-                                        "textColor": "#f4f7fd",
+                                        "textColor": "#FFFFFF",
                                         "fontSize": "${constant.music.font.name}"
                                     },
                                     "bindings": {
@@ -132,7 +132,7 @@
                                         "text": "把 WAV 文件放到 /littlefs/sounds"
                                     },
                                     "style": {
-                                        "textColor": "#8fa3bf",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.music.font.meta}"
                                     },
                                     "bindings": {
@@ -151,7 +151,7 @@
                                         "text": "支持 PCM WAV，离开 App 后继续播放"
                                     },
                                     "style": {
-                                        "textColor": "#7f8ea3",
+                                        "textColor": "#7C7C80",
                                         "fontSize": "${constant.music.font.status}"
                                     },
                                     "bindings": {
@@ -388,7 +388,7 @@
                                                 "lineProps.points": "wave_glow"
                                             },
                                             "style": {
-                                                "lineColor": "#4338ca",
+                                                "lineColor": "#5E5CE6",
                                                 "lineWidth": "2.5dp"
                                             },
                                             "placement": {
@@ -609,7 +609,7 @@
                                                 "lineProps.points": "wave_line"
                                             },
                                             "style": {
-                                                "lineColor": "#22d3ee",
+                                                "lineColor": "#64D2FF",
                                                 "lineWidth": "1dp"
                                             },
                                             "placement": {
@@ -629,7 +629,7 @@
                                         "text": "00:00 / 00:00"
                                     },
                                     "style": {
-                                        "textColor": "#7f8ea3",
+                                        "textColor": "#7C7C80",
                                         "fontSize": "${constant.music.font.status}"
                                     },
                                     "bindings": {
@@ -656,18 +656,18 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#1a2334",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "6dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "bgColor": "#22d3ee",
-                                            "bgGradientColor": "#6366f1",
+                                            "bgColor": "#64D2FF",
+                                            "bgGradientColor": "#5E5CE6",
                                             "bgGradientDirection": "horizontal",
                                             "radius": "6dp"
                                         },
                                         "knob": {
-                                            "bgColor": "#f8fafc",
+                                            "bgColor": "#FFFFFF",
                                             "radius": "8dp"
                                         }
                                     },
@@ -684,7 +684,7 @@
                                         "clickable": false
                                     },
                                     "style": {
-                                        "bgColor": "#1b2740",
+                                        "bgColor": "#2C2C2E",
                                         "padding": "0dp"
                                     },
                                     "placement": {
@@ -711,10 +711,10 @@
                         "gap": "${constant.music.layout.buttonGap}"
                     },
                     "style": {
-                        "bgColor": "#0d1626",
+                        "bgColor": "#1C1C1E",
                         "radius": "18dp",
                         "borderWidth": "1dp",
-                        "borderColor": "#1b2740",
+                        "borderColor": "#2C2C2E",
                         "padding": "0dp"
                     },
                     "placement": {
@@ -756,7 +756,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#14251f",
+                                        "bgColor": "#14281D",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -781,7 +781,7 @@
                                                 "text": "刷新"
                                             },
                                             "style": {
-                                                "textColor": "#c8e8d9",
+                                                "textColor": "#C7F9D9",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -797,7 +797,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#18223a",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -822,7 +822,7 @@
                                                 "text": "-"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -838,7 +838,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#18223a",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -863,7 +863,7 @@
                                                 "text": "+"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -879,7 +879,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#18223a",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -904,7 +904,7 @@
                                                 "text": "上一首"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -922,7 +922,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#6366f1",
+                                "bgColor": "#5E5CE6",
                                 "radius": "${constant.music.layout.buttonRadius}",
                                 "borderWidth": "0dp"
                             },
@@ -947,7 +947,7 @@
                                         "text": "播放"
                                     },
                                     "style": {
-                                        "textColor": "#ffffff",
+                                        "textColor": "#FFFFFF",
                                         "fontSize": "${constant.music.font.button}"
                                     },
                                     "bindings": {
@@ -989,7 +989,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#18223a",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -1014,7 +1014,7 @@
                                                 "text": "下一首"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -1030,7 +1030,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#1b2540",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -1058,7 +1058,7 @@
                                                 "text": "连播：关"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -1074,7 +1074,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#18223a",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "${constant.music.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -1099,7 +1099,7 @@
                                                 "text": "列表"
                                             },
                                             "style": {
-                                                "textColor": "#dbe4f2",
+                                                "textColor": "#F2F2F7",
                                                 "fontSize": "${constant.music.font.button}"
                                             }
                                         }
@@ -1116,7 +1116,7 @@
                         "text": ""
                     },
                     "style": {
-                        "textColor": "#6f8098",
+                        "textColor": "#636366",
                         "fontSize": "${constant.music.font.status}"
                     },
                     "bindings": {
@@ -1148,10 +1148,10 @@
                 "gap": "${constant.music.layout.drawerGap}"
             },
             "style": {
-                "bgColor": "#0b1220",
+                "bgColor": "#1C1C1E",
                 "radius": "16dp",
                 "borderWidth": "1dp",
-                "borderColor": "#25324c",
+                "borderColor": "#3A3A3C",
                 "padding": "${constant.music.layout.drawerPadding}"
             },
             "placement": {
@@ -1197,7 +1197,7 @@
                                 "text": "正在读取曲目"
                             },
                             "style": {
-                                "textColor": "#a9b8cd",
+                                "textColor": "#AEAEB2",
                                 "fontSize": "${constant.music.font.rowMeta}"
                             },
                             "placement": {
@@ -1216,7 +1216,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -1241,7 +1241,7 @@
                                         "text": "关闭"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.music.font.rowMeta}"
                                     }
                                 }
@@ -1309,7 +1309,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -1334,7 +1334,7 @@
                                         "text": "上一页"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.music.font.rowMeta}"
                                     },
                                     "placement": {
@@ -1356,7 +1356,7 @@
                                 "text": "1 / 1"
                             },
                             "style": {
-                                "textColor": "#8494a8",
+                                "textColor": "#8E8E93",
                                 "fontSize": "${constant.music.font.rowMeta}",
                                 "textAlign": "center"
                             },
@@ -1376,7 +1376,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -1401,7 +1401,7 @@
                                         "text": "下一页"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.music.font.rowMeta}"
                                     },
                                     "placement": {

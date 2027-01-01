@@ -30,10 +30,10 @@ using DebugFeatureState = service::UtilsService::DebugFeatureState;
 using HeapDebugInfo = service::UtilsService::HeapDebugInfo;
 using ThreadTaskDebugInfo = service::UtilsService::ThreadTaskDebugInfo;
 
-inline constexpr const char *DEBUG_NORMAL_BG = "#111827";
-inline constexpr const char *DEBUG_WARNING_BG = "#991b1b";
-inline constexpr const char *DEBUG_NORMAL_TEXT = "#f8fafc";
-inline constexpr const char *DEBUG_WARNING_TEXT = "#fff7ed";
+inline constexpr const char *DEBUG_NORMAL_BG = "#2C2C2E";
+inline constexpr const char *DEBUG_WARNING_BG = "#7A1F1B";
+inline constexpr const char *DEBUG_NORMAL_TEXT = "#FFFFFF";
+inline constexpr const char *DEBUG_WARNING_TEXT = "#FFFFFF";
 
 std::string bool_to_binding(bool value)
 {

@@ -16,10 +16,10 @@
             }
         ],
         "style": {
-            "bgColor": "#0d1626",
+            "bgColor": "#1C1C1E",
             "radius": "12dp",
             "borderWidth": "1dp",
-            "borderColor": "#1b2740",
+            "borderColor": "#2C2C2E",
             "padding": "6dp"
         },
         "layout": {
@@ -70,7 +70,7 @@
                             "text": ""
                         },
                         "style": {
-                            "textColor": "#eef3fb",
+                            "textColor": "#F2F2F7",
                             "fontSize": "${constant.video.font.row}"
                         },
                         "placement": {
@@ -92,7 +92,7 @@
                             "text": ""
                         },
                         "style": {
-                            "textColor": "#8494a8",
+                            "textColor": "#8E8E93",
                             "fontSize": "${constant.video.font.rowMeta}"
                         },
                         "placement": {
@@ -116,7 +116,7 @@
                     "text": ""
                 },
                 "style": {
-                    "textColor": "#7f8ea3",
+                    "textColor": "#7C7C80",
                     "fontSize": "${constant.video.font.rowMeta}",
                     "textAlign": "right"
                 },

@@ -3,78 +3,79 @@
     "data": {
         "colors": {
             "neutral": {
-                "0": "#ffffff",
-                "50": "#fafbfc",
-                "100": "#dddddd",
-                "200": "#9b9b9b",
-                "300": "#7a7a7a",
-                "400": "#6b6b6b",
-                "500": "#4c494b",
-                "600": "#38393a",
-                "700": "#364354",
-                "800": "#2f3031",
-                "900": "#101418"
+                "0": "#FFFFFF",
+                "50": "#F2F2F7",
+                "100": "#E5E5EA",
+                "200": "#D1D1D6",
+                "300": "#AEAEB2",
+                "400": "#8E8E93",
+                "500": "#636366",
+                "600": "#48484A",
+                "700": "#3A3A3C",
+                "800": "#2C2C2E",
+                "900": "#000000"
             },
             "accent": {
-                "red": "#E8362D",
-                "redSoft": "#4c494b",
-                "redMuted": "#ff8e78",
-                "blue": "#1290d8",
-                "blueSoft": "#364354",
-                "cyan": "#4dc6fd",
-                "orange": "#f4b22c",
-                "orangeSoft": "#4c494b",
-                "yellow": "#fdc800",
-                "yellowSoft": "#4c494b"
+                "red": "#FF453A",
+                "redSoft": "#3A1C1C",
+                "redMuted": "#FF6961",
+                "blue": "#0A84FF",
+                "blueSoft": "#0A2540",
+                "cyan": "#64D2FF",
+                "orange": "#FF9F0A",
+                "orangeSoft": "#3A2A10",
+                "yellow": "#FFD60A",
+                "yellowSoft": "#3A3410"
             },
             "bg": {
-                "base": "#38393a",
-                "app": "#38393a",
-                "overlay": "#101418"
+                "base": "#000000",
+                "app": "#000000",
+                "overlay": "#000000",
+                "keyboard": "#1C1C1E"
             },
             "surface": {
-                "base": "#4c494b",
-                "raised": "#4c494b",
-                "muted": "#38393a",
-                "pressed": "#364354",
-                "inverse": "#fafbfc"
+                "base": "#1C1C1E",
+                "raised": "#2C2C2E",
+                "muted": "#3A3A3C",
+                "pressed": "#0A2540",
+                "inverse": "#F2F2F7"
             },
             "text": {
-                "default": "#fafbfc",
-                "muted": "#dddddd",
-                "subtle": "#9b9b9b",
-                "inverse": "#38393a"
+                "default": "#FFFFFF",
+                "muted": "#8E8E93",
+                "subtle": "#636366",
+                "inverse": "#1C1C1E"
             },
             "border": {
-                "default": "#7a7a7a",
-                "muted": "#4c494b",
-                "strong": "#9b9b9b"
+                "default": "#38383A",
+                "muted": "#2C2C2E",
+                "strong": "#48484A"
             },
             "primary": {
-                "fill": "#ff8e78",
-                "soft": "#5a2f2d",
-                "hover": "#fcdede",
-                "on": "#38393a"
+                "fill": "#0A84FF",
+                "soft": "#0A2540",
+                "hover": "#409CFF",
+                "on": "#FFFFFF"
             },
             "info": {
-                "fill": "#4dc6fd",
-                "soft": "#364354",
-                "on": "#38393a"
+                "fill": "#0A84FF",
+                "soft": "#0A2540",
+                "on": "#FFFFFF"
             },
             "success": {
-                "fill": "#5fd28a",
-                "soft": "#263d31",
-                "on": "#101418"
+                "fill": "#30D158",
+                "soft": "#12351F",
+                "on": "#000000"
             },
             "warning": {
-                "fill": "#fdc800",
-                "soft": "#4c494b",
-                "on": "#38393a"
+                "fill": "#FF9F0A",
+                "soft": "#3A2A10",
+                "on": "#000000"
             },
             "danger": {
-                "fill": "#ff8e78",
-                "soft": "#4c494b",
-                "on": "#38393a"
+                "fill": "#FF453A",
+                "soft": "#3A1C1C",
+                "on": "#FFFFFF"
             }
         }
     }

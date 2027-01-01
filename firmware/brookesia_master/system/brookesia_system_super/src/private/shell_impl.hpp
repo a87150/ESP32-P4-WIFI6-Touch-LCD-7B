@@ -308,13 +308,13 @@ std::string message_dialog_icon_recolor(core::MessageDialogIcon icon)
 {
     switch (icon) {
     case core::MessageDialogIcon::Information:
-        return "#2563eb";
+        return "#007AFF";
     case core::MessageDialogIcon::Question:
-        return "#7c3aed";
+        return "#5E5CE6";
     case core::MessageDialogIcon::Warning:
-        return "#f59e0b";
+        return "#FF9500";
     case core::MessageDialogIcon::Critical:
-        return "#dc2626";
+        return "#FF3B30";
     case core::MessageDialogIcon::None:
     default:
         return {};

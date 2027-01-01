@@ -3,20 +3,20 @@
     "data": {
         "radius": {
             "none": "0dp",
-            "button": "8dp",
-            "input": "18dp",
-            "card": "22dp",
-            "listItem": "16dp",
-            "chip": "18dp",
+            "button": "12dp",
+            "input": "14dp",
+            "card": "24dp",
+            "listItem": "14dp",
+            "chip": "16dp",
             "iconBox": "12dp",
-            "control": "18dp",
+            "control": "16dp",
             "switchTrack": "19dp",
             "switchKnob": "14dp"
         },
         "stroke": {
             "none": "0dp",
             "thin": "1dp",
-            "selected": "3dp"
+            "selected": "2dp"
         }
     }
 }

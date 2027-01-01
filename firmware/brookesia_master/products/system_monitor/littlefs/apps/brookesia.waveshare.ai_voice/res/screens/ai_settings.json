@@ -6,7 +6,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#070b14"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -66,7 +66,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#1b2740",
+                                "bgColor": "#2C2C2E",
                                 "radius": "12dp",
                                 "borderWidth": "0dp"
                             },
@@ -91,7 +91,7 @@
                                         "text": "返回"
                                     },
                                     "style": {
-                                        "textColor": "#c7d3e6",
+                                        "textColor": "#D1D1D6",
                                         "fontSize": "${constant.ai.font.status}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -113,7 +113,7 @@
                                 "text": "语音设置"
                             },
                             "style": {
-                                "textColor": "#f4f7fd",
+                                "textColor": "#FFFFFF",
                                 "fontSize": "${constant.ai.font.title}",
                                 "font": "${font.zh_CN}"
                             },
@@ -139,10 +139,10 @@
                         "gap": "10dp"
                     },
                     "style": {
-                        "bgColor": "#0d1626",
+                        "bgColor": "#1C1C1E",
                         "radius": "${constant.ai.layout.cardRadius}",
                         "borderWidth": "1dp",
-                        "borderColor": "#1b2740",
+                        "borderColor": "#2C2C2E",
                         "padding": "20dp"
                     },
                     "placement": {
@@ -161,7 +161,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.ai.layout.rowRadius}",
                                 "borderWidth": "0dp",
                                 "padding": "${constant.ai.layout.rowPadding}"
@@ -189,7 +189,7 @@
                                         "text": "服务器 IP"
                                     },
                                     "style": {
-                                        "textColor": "#8fa3bf",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.ai.font.rowTitle}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -231,7 +231,7 @@
                                                 "text": ""
                                             },
                                             "style": {
-                                                "textColor": "#f4f7fd",
+                                                "textColor": "#FFFFFF",
                                                 "fontSize": "${constant.ai.font.rowValue}",
                                                 "font": "${font.zh_CN}"
                                             },
@@ -258,7 +258,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.ai.layout.rowRadius}",
                                 "borderWidth": "0dp",
                                 "padding": "${constant.ai.layout.rowPadding}"
@@ -286,7 +286,7 @@
                                         "text": "端口"
                                     },
                                     "style": {
-                                        "textColor": "#8fa3bf",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.ai.font.rowTitle}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -328,7 +328,7 @@
                                                 "text": ""
                                             },
                                             "style": {
-                                                "textColor": "#f4f7fd",
+                                                "textColor": "#FFFFFF",
                                                 "fontSize": "${constant.ai.font.rowValue}",
                                                 "font": "${font.zh_CN}"
                                             },
@@ -355,7 +355,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.ai.layout.rowRadius}",
                                 "borderWidth": "0dp",
                                 "padding": "${constant.ai.layout.rowPadding}"
@@ -383,7 +383,7 @@
                                         "text": "追问等待"
                                     },
                                     "style": {
-                                        "textColor": "#8fa3bf",
+                                        "textColor": "#8E8E93",
                                         "fontSize": "${constant.ai.font.rowTitle}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -425,7 +425,7 @@
                                                 "text": ""
                                             },
                                             "style": {
-                                                "textColor": "#f4f7fd",
+                                                "textColor": "#FFFFFF",
                                                 "fontSize": "${constant.ai.font.rowValue}",
                                                 "font": "${font.zh_CN}"
                                             },
@@ -452,7 +452,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#111c30",
+                                "bgColor": "#1C1C1E",
                                 "radius": "${constant.ai.layout.rowRadius}",
                                 "borderWidth": "0dp",
                                 "padding": "${constant.ai.layout.rowPadding}"
@@ -500,7 +500,7 @@
                                                 "text": "后台监听"
                                             },
                                             "style": {
-                                                "textColor": "#8fa3bf",
+                                                "textColor": "#8E8E93",
                                                 "fontSize": "${constant.ai.font.rowTitle}",
                                                 "font": "${font.zh_CN}"
                                             },
@@ -520,7 +520,7 @@
                                                 "text": "已开启：离开此应用仍可唤醒"
                                             },
                                             "style": {
-                                                "textColor": "#6b7a90",
+                                                "textColor": "#636366",
                                                 "fontSize": "${constant.ai.font.hint}",
                                                 "font": "${font.zh_CN}"
                                             },
@@ -542,7 +542,7 @@
                                         "text": "已开启"
                                     },
                                     "style": {
-                                        "textColor": "#7ee2b8",
+                                        "textColor": "#63E6E2",
                                         "fontSize": "${constant.ai.font.rowValue}",
                                         "font": "${font.zh_CN}"
                                     },
@@ -567,7 +567,7 @@
                         "text": "只填电脑 IP 和端口；模型、Key、ASR 在电脑端配置"
                     },
                     "style": {
-                        "textColor": "#6b7a90",
+                        "textColor": "#636366",
                         "fontSize": "${constant.ai.font.hint}",
                         "font": "${font.zh_CN}"
                     },

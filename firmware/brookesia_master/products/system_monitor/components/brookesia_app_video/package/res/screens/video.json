@@ -5,7 +5,7 @@
         "scrollable": false
     },
     "style": {
-        "bgColor": "#05070c"
+        "bgColor": "#000000"
     },
     "children": [
         {
@@ -90,11 +90,11 @@
                                 "gap": "2dp"
                             },
                             "style": {
-                                "bgColor": "#0b1220",
+                                "bgColor": "#1C1C1E",
                                 "radius": "12dp",
                                 "padding": "8dp",
                                 "borderWidth": "1dp",
-                                "borderColor": "#1b2740"
+                                "borderColor": "#2C2C2E"
                             },
                             "placement": {
                                 "mode": "absolute",
@@ -114,7 +114,7 @@
                                         "text": "视频"
                                     },
                                     "style": {
-                                        "textColor": "#eef3fb",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.video.font.title}"
                                     },
                                     "bindings": {
@@ -136,7 +136,7 @@
                                         "text": "MJPEG 播放器"
                                     },
                                     "style": {
-                                        "textColor": "#93a4bc",
+                                        "textColor": "#98989D",
                                         "fontSize": "${constant.video.font.meta}"
                                     },
                                     "bindings": {
@@ -167,7 +167,7 @@
                         "gap": "${constant.video.layout.barGap}"
                     },
                     "style": {
-                        "bgColor": "#0a1019",
+                        "bgColor": "#000000",
                         "padding": "${constant.video.layout.barPadding}",
                         "radius": "${constant.video.layout.barRadius}"
                     },
@@ -211,18 +211,18 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#1a2334",
+                                        "bgColor": "#2C2C2E",
                                         "radius": "6dp"
                                     },
                                     "partStyles": {
                                         "indicator": {
-                                            "bgColor": "#22d3ee",
-                                            "bgGradientColor": "#6366f1",
+                                            "bgColor": "#64D2FF",
+                                            "bgGradientColor": "#5E5CE6",
                                             "bgGradientDirection": "horizontal",
                                             "radius": "6dp"
                                         },
                                         "knob": {
-                                            "bgColor": "#f8fafc",
+                                            "bgColor": "#FFFFFF",
                                             "radius": "8dp"
                                         }
                                     },
@@ -240,7 +240,7 @@
                                         "text": "00:00 / 00:00"
                                     },
                                     "style": {
-                                        "textColor": "#a9b8cd",
+                                        "textColor": "#AEAEB2",
                                         "fontSize": "${constant.video.font.time}"
                                     },
                                     "bindings": {
@@ -306,7 +306,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#14251f",
+                                                "bgColor": "#14281D",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -331,7 +331,7 @@
                                                         "text": "刷新"
                                                     },
                                                     "style": {
-                                                        "textColor": "#c8e8d9",
+                                                        "textColor": "#C7F9D9",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -347,7 +347,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#18223a",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -372,7 +372,7 @@
                                                         "text": "-"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -388,7 +388,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#18223a",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -413,7 +413,7 @@
                                                         "text": "+"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -429,7 +429,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#18223a",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -454,7 +454,7 @@
                                                         "text": "上一部"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -472,7 +472,7 @@
                                         }
                                     ],
                                     "style": {
-                                        "bgColor": "#6366f1",
+                                        "bgColor": "#5E5CE6",
                                         "radius": "${constant.video.layout.buttonRadius}",
                                         "borderWidth": "0dp"
                                     },
@@ -497,7 +497,7 @@
                                                 "text": "暂停"
                                             },
                                             "style": {
-                                                "textColor": "#ffffff",
+                                                "textColor": "#FFFFFF",
                                                 "fontSize": "${constant.video.font.button}"
                                             },
                                             "bindings": {
@@ -539,7 +539,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#18223a",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -564,7 +564,7 @@
                                                         "text": "下一部"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -580,7 +580,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#1b2540",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -608,7 +608,7 @@
                                                         "text": "连播：关"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -624,7 +624,7 @@
                                                 }
                                             ],
                                             "style": {
-                                                "bgColor": "#18223a",
+                                                "bgColor": "#2C2C2E",
                                                 "radius": "${constant.video.layout.buttonRadius}",
                                                 "borderWidth": "0dp"
                                             },
@@ -649,7 +649,7 @@
                                                         "text": "列表"
                                                     },
                                                     "style": {
-                                                        "textColor": "#dbe4f2",
+                                                        "textColor": "#F2F2F7",
                                                         "fontSize": "${constant.video.font.button}"
                                                     }
                                                 }
@@ -688,10 +688,10 @@
                 "gap": "${constant.video.layout.drawerGap}"
             },
             "style": {
-                "bgColor": "#0b1220",
+                "bgColor": "#1C1C1E",
                 "radius": "16dp",
                 "borderWidth": "1dp",
-                "borderColor": "#25324c",
+                "borderColor": "#3A3A3C",
                 "padding": "${constant.video.layout.drawerPadding}"
             },
             "placement": {
@@ -737,7 +737,7 @@
                                 "text": "正在读取影片"
                             },
                             "style": {
-                                "textColor": "#a9b8cd",
+                                "textColor": "#AEAEB2",
                                 "fontSize": "${constant.video.font.rowMeta}"
                             },
                             "placement": {
@@ -756,7 +756,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -781,7 +781,7 @@
                                         "text": "关闭"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.video.font.rowMeta}"
                                     }
                                 }
@@ -849,7 +849,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -874,7 +874,7 @@
                                         "text": "上一页"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.video.font.rowMeta}"
                                     },
                                     "placement": {
@@ -896,7 +896,7 @@
                                 "text": "1 / 1"
                             },
                             "style": {
-                                "textColor": "#8494a8",
+                                "textColor": "#8E8E93",
                                 "fontSize": "${constant.video.font.rowMeta}",
                                 "textAlign": "center"
                             },
@@ -916,7 +916,7 @@
                                 }
                             ],
                             "style": {
-                                "bgColor": "#18223a",
+                                "bgColor": "#2C2C2E",
                                 "radius": "10dp",
                                 "borderWidth": "0dp"
                             },
@@ -941,7 +941,7 @@
                                         "text": "下一页"
                                     },
                                     "style": {
-                                        "textColor": "#dbe4f2",
+                                        "textColor": "#F2F2F7",
                                         "fontSize": "${constant.video.font.rowMeta}"
                                     },
                                     "placement": {

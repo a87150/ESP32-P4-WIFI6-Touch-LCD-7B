@@ -191,7 +191,7 @@
                         },
                         "stateStyles": {
                             "checked": {
-                                "bgColor": "${color.primary.fill}"
+                                "bgColor": "${color.success.fill}"
                             }
                         }
                     },
