@@ -255,6 +255,7 @@ std::expected<void, std::string> ShellApp::set_foreground_app(const std::optiona
         reset_gesture_indicator();
     }
     foreground_is_shell_ = next_foreground_is_shell;
+    refresh_status_appearance();
     set_status_app_icon(app);
     if (foreground_is_shell_) {
         clear_display_source_restore_records();

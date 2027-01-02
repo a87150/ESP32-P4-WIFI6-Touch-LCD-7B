@@ -45,26 +45,25 @@
             "fontSize": "28sp"
         },
         "shell.statusBar": {
-            "bgColor": "${color.surface.raised}",
-            "borderColor": "${color.border.default}",
-            "borderWidth": "1dp",
-            "radius": "18dp"
+            "bgColor": "",
+            "borderWidth": "0dp",
+            "radius": "0dp"
         },
         "shell.statusBrand": {
-            "textColor": "${color.text.default}",
-            "fontSize": "13sp"
-        },
-        "shell.statusTitle": {
-            "textColor": "${color.text.muted}",
+            "textColor": "#FFFFFF",
             "fontSize": "15sp"
         },
+        "shell.statusTitle": {
+            "textColor": "#FFFFFF",
+            "fontSize": "24sp"
+        },
         "shell.statusTiny": {
-            "textColor": "${color.text.default}",
-            "fontSize": "11sp"
+            "textColor": "#FFFFFF",
+            "fontSize": "22sp"
         },
         "shell.statusTinyMuted": {
-            "textColor": "${color.text.muted}",
-            "fontSize": "10sp"
+            "textColor": "#FFFFFF",
+            "fontSize": "12sp"
         },
         "shell.statusPill": {
             "bgColor": "${color.primary.fill}",
@@ -141,16 +140,17 @@
             "clipCorner": true
         },
         "shell.launcherAppLabel": {
-            "textColor": "${color.text.default}",
-            "fontSize": "14sp"
+            "textColor": "#FFFFFF",
+            "fontSize": "16sp",
+            "textAlign": "center"
         },
         "shell.launcherFallbackIcon": {
-            "textColor": "${color.primary.fill}",
+            "textColor": "#FFFFFF",
             "fontSize": "30sp"
         },
         "shell.gestureIndicatorBar": {
-            "bgColor": "${color.text.muted}",
-            "opacity": 144,
+            "bgColor": "#FFFFFF",
+            "opacity": 168,
             "radius": "4dp"
         },
         "shell.debugPanel": {
@@ -332,6 +332,111 @@
         },
         "shell.messageDialogButtonLabel": {
             "textColor": "${color.primary.fill}",
+            "fontSize": "15sp"
+        },
+        "shell.homeFallback": {
+            "bgColor": "#1B2C70",
+            "bgGradientColor": "#3A2A8A",
+            "bgGradientDirection": "vertical"
+        },
+        "shell.homeClockCard": {
+            "bgColor": "#FFFFFF",
+            "bgGradientColor": "#EDF0FA",
+            "bgGradientDirection": "vertical",
+            "radius": "${constant.ui.home.widgetRadius}",
+            "borderColor": "#FFFFFF",
+            "borderWidth": "1dp"
+        },
+        "shell.homeClockDate": {
+            "textColor": "#6C6C70",
+            "fontSize": "20sp"
+        },
+        "shell.homeClockTime": {
+            "textColor": "#1C1C1E",
+            "fontSize": "78sp"
+        },
+        "shell.homeClockYear": {
+            "textColor": "#8E8E93",
+            "fontSize": "16sp"
+        },
+        "shell.homeWeekdayBadge": {
+            "bgColor": "#FF9F0A",
+            "bgGradientColor": "#FF453A",
+            "bgGradientDirection": "vertical",
+            "radius": "54dp",
+            "borderWidth": "0dp"
+        },
+        "shell.homeWeekdayText": {
+            "textColor": "#FFFFFF",
+            "fontSize": "44sp",
+            "textAlign": "center"
+        },
+        "shell.homeMikuCard": {
+            "bgColor": "#2F8BFF",
+            "bgGradientColor": "#5C54FF",
+            "bgGradientDirection": "vertical",
+            "radius": "${constant.ui.home.widgetRadius}",
+            "borderColor": "#9CC5FF",
+            "borderWidth": "1dp"
+        },
+        "shell.homeMikuKicker": {
+            "textColor": "#E8F4FF",
+            "fontSize": "18sp"
+        },
+        "shell.homeMikuTitle": {
+            "textColor": "#FFFFFF",
+            "fontSize": "50sp"
+        },
+        "shell.homeMikuSubtitle": {
+            "textColor": "#E0EEFF",
+            "fontSize": "18sp"
+        },
+        "shell.homeDockGlass": {
+            "bgColor": "#FFFFFF",
+            "bgGradientColor": "#DCE8FF",
+            "bgGradientDirection": "vertical",
+            "radius": "${constant.ui.home.dockRadius}",
+            "borderWidth": "0dp",
+            "opacity": 66
+        },
+        "shell.homeDockRim": {
+            "bgColor": "",
+            "radius": "${constant.ui.home.dockRadius}",
+            "borderColor": "#FFFFFF",
+            "borderWidth": "1dp",
+            "opacity": 118
+        },
+        "shell.homePageDot": {
+            "bgColor": "#FFFFFF",
+            "radius": "4dp",
+            "opacity": 128
+        },
+        "shell.homePageDotActive": {
+            "bgColor": "#FFFFFF",
+            "radius": "4dp",
+            "opacity": 245
+        },
+        "shell.recentsBackground": {
+            "bgColor": "#121733",
+            "bgGradientColor": "#232B5C",
+            "bgGradientDirection": "vertical"
+        },
+        "shell.recentsTitle": {
+            "textColor": "#FFFFFF",
+            "fontSize": "32sp"
+        },
+        "shell.recentsChip": {
+            "bgColor": "#27305C",
+            "borderColor": "#5A68A8",
+            "borderWidth": "1dp",
+            "radius": "21dp"
+        },
+        "shell.recentsChipLabel": {
+            "textColor": "#EEF2FF",
+            "fontSize": "14sp"
+        },
+        "shell.recentsEmpty": {
+            "textColor": "#BFC7F2",
             "fontSize": "15sp"
         }
     }

@@ -16,6 +16,7 @@
         "screens/message_dialog.json",
         "templates/press_scale.json",
         "templates/launcher_app_button.json",
+        "templates/launcher_dock_button.json",
         "templates/recents_card.json",
         "templates/launcher_slot.json",
         "templates/chip.json",

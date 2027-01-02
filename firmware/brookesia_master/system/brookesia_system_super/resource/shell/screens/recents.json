@@ -8,7 +8,7 @@
         "padding": 0
     },
     "styleRefs": [
-        "shell.desktop"
+        "shell.recentsBackground"
     ],
     "children": [
         {
@@ -21,7 +21,7 @@
                 "padding": 0
             },
             "styleRefs": [
-                "shell.desktop"
+                "shell.recentsBackground"
             ],
             "placement": {
                 "mode": "absolute",
@@ -56,7 +56,7 @@
                             "type": "label",
                             "id": "title",
                             "styleRefs": [
-                                "shell.pageTitle"
+                                "shell.recentsTitle"
                             ],
                             "labelProps": {
                                 "text": "Recent Tasks"
@@ -107,7 +107,7 @@
                                         "crossAlign": "center"
                                     },
                                     "styleRefs": [
-                                        "shell.chip"
+                                        "shell.recentsChip"
                                     ],
                                     "placement": {
                                         "mode": "relative",
@@ -128,7 +128,7 @@
                                                 "fontSize": "13sp"
                                             },
                                             "styleRefs": [
-                                                "shell.chipLabel"
+                                                "shell.recentsChipLabel"
                                             ],
                                             "placement": {
                                                 "mode": "relative",
@@ -159,7 +159,7 @@
                                         "crossAlign": "center"
                                     },
                                     "styleRefs": [
-                                        "shell.chip"
+                                        "shell.recentsChip"
                                     ],
                                     "placement": {
                                         "mode": "relative",
@@ -180,7 +180,7 @@
                                                 "fontSize": "13sp"
                                             },
                                             "styleRefs": [
-                                                "shell.chipLabel"
+                                                "shell.recentsChipLabel"
                                             ],
                                             "placement": {
                                                 "mode": "relative",
@@ -251,7 +251,7 @@
                                 "text": "No recent tasks yet. Open an app first."
                             },
                             "styleRefs": [
-                                "shell.bodyMuted"
+                                "shell.recentsEmpty"
                             ],
                             "placement": {
                                 "mode": "absolute",

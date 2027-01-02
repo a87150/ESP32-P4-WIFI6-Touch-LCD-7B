@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "brookesia/system_super/macro_configs.h"
@@ -170,6 +171,7 @@ private:
     void refresh_status_app_icons();
     void activate_status_background_app(size_t slot);
     void refresh_battery_status();
+    void refresh_status_appearance();
     bool ensure_sntp_service_binding();
     void release_sntp_service_binding();
     void subscribe_sntp_events();
@@ -260,6 +262,7 @@ private:
     bool message_dialog_needs_reset_ = false;
     std::vector<core::AppId> launcher_order_;
     std::unordered_map<std::string, core::AppId> launcher_instance_to_app_;
+    std::unordered_set<std::string> launcher_dock_instance_ids_;
     size_t launcher_slot_count_ = 0;
     std::vector<core::AppId> recent_apps_;
     core::AppId status_app_ids_[SUPER_STATUS_BACKGROUND_APP_SLOTS] = {

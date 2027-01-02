@@ -1,0 +1,108 @@
+{
+    "type": "viewTemplate",
+    "id": "launcher_dock_button",
+    "node": {
+        "type": "button",
+        "bindings": {
+            "placement.x": "x",
+            "placement.y": "y"
+        },
+        "interactionRefs": [
+            "press.scale"
+        ],
+        "events": [
+            {
+                "type": "clicked",
+                "effects": [
+                    {
+                        "type": "emitAction",
+                        "action": "super.launch.app",
+                        "requireValidPress": true
+                    }
+                ]
+            }
+        ],
+        "style": {
+            "padding": 0
+        },
+        "layout": {
+            "type": "flex",
+            "flexFlow": "column",
+            "mainAlign": "center",
+            "crossAlign": "center"
+        },
+        "placement": {
+            "mode": "absolute",
+            "width": "${constant.ui.content.metric.launcherDockItemWidth}",
+            "height": "${constant.ui.content.metric.launcherDockItemHeight}"
+        },
+        "children": [
+            {
+                "type": "container",
+                "id": "icon_box",
+                "commonProps": {
+                    "clickable": false
+                },
+                "layout": {
+                    "type": "flex",
+                    "mainAlign": "center",
+                    "crossAlign": "center"
+                },
+                "style": {
+                    "padding": 0,
+                    "bgColor": "",
+                    "borderWidth": "0dp",
+                    "radius": "21dp",
+                    "clipCorner": true
+                },
+                "placement": {
+                    "width": "${constant.ui.content.metric.launcherDockIconTileSize}",
+                    "height": "${constant.ui.content.metric.launcherDockIconTileSize}"
+                },
+                "children": [
+                    {
+                        "type": "image",
+                        "id": "icon_image",
+                        "commonProps": {
+                            "clickable": false,
+                            "hidden": true
+                        },
+                        "bindings": {
+                            "imageProps.src": "src",
+                            "commonProps.hidden": "hidden"
+                        },
+                        "imageProps": {
+                            "src": "",
+                            "innerAlign": "contain"
+                        },
+                        "placement": {
+                            "width": "${constant.ui.content.metric.launcherDockIconSize}",
+                            "height": "${constant.ui.content.metric.launcherDockIconSize}"
+                        }
+                    },
+                    {
+                        "type": "label",
+                        "id": "icon",
+                        "commonProps": {
+                            "clickable": false,
+                            "hidden": true
+                        },
+                        "bindings": {
+                            "labelProps.text": "text",
+                            "commonProps.hidden": "hidden"
+                        },
+                        "labelProps": {
+                            "text": ""
+                        },
+                        "style": {
+                            "fontSize": "26sp"
+                        },
+                        "styleRefs": [
+                            "shell.launcherFallbackIcon"
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+}

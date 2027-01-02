@@ -105,7 +105,7 @@ std::string bool_to_binding(bool value)
     return value ? "true" : "false";
 }
 
-std::string format_local_time(const char *format, const char *fallback)
+std::tm get_local_time()
 {
     const auto now = std::chrono::system_clock::now();
     const auto time = std::chrono::system_clock::to_time_t(now);
@@ -115,6 +115,12 @@ std::string format_local_time(const char *format, const char *fallback)
 #else
     localtime_r(&time, &local_time);
 #endif
+    return local_time;
+}
+
+std::string format_local_time(const char *format, const char *fallback)
+{
+    const auto local_time = get_local_time();
     char buffer[24] = {};
     if (std::strftime(buffer, sizeof(buffer), format, &local_time) == 0) {
         return fallback;
@@ -130,6 +136,65 @@ std::string make_clock_text()
 std::string make_clock_date_text()
 {
     return format_local_time("%Y-%m-%d", "----.--.--");
+}
+
+std::string make_widget_date_text(bool chinese)
+{
+    const auto local_time = get_local_time();
+    const auto weekday = std::clamp(local_time.tm_wday, 0, 6);
+    if (chinese) {
+        static constexpr const char *weekdays[] = {
+            "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六",
+        };
+        return std::to_string(local_time.tm_mon + 1) + "月" +
+               std::to_string(local_time.tm_mday) + "日 " + weekdays[weekday];
+    }
+    static constexpr const char *months[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    static constexpr const char *weekdays[] = {
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+    };
+    const auto month = std::clamp(local_time.tm_mon, 0, 11);
+    return std::string(months[month]) + " " + std::to_string(local_time.tm_mday) + ", " +
+           weekdays[weekday];
+}
+
+std::string make_widget_year_text(bool chinese)
+{
+    const auto local_time = get_local_time();
+    return std::to_string(local_time.tm_year + 1900) + (chinese ? "年" : "");
+}
+
+std::string make_widget_weekday_text(bool chinese)
+{
+    const auto local_time = get_local_time();
+    const auto weekday = std::clamp(local_time.tm_wday, 0, 6);
+    if (chinese) {
+        static constexpr const char *weekdays[] = {"日", "一", "二", "三", "四", "五", "六"};
+        return weekdays[weekday];
+    }
+    static constexpr const char *weekdays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+    return weekdays[weekday];
+}
+
+std::string status_foreground_color(bool on_dark)
+{
+    return on_dark ? "#FFFFFF" : "#1C1C1E";
+}
+
+std::string status_muted_color(bool on_dark)
+{
+    return on_dark ? "#CBD2E8" : "#6B7280";
+}
+
+std::string status_battery_color(bool on_dark, bool usb_connected)
+{
+    if (usb_connected) {
+        return on_dark ? "#34C759" : "#248A3D";
+    }
+    return status_foreground_color(on_dark);
 }
 
 } // namespace
@@ -319,7 +384,8 @@ void ShellApp::set_status_wifi_state(bool visible, bool connected)
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_WIFI_PATH,
         .key = "wifi_tint",
-        .value = connected ? "#34C759" : "#8E8E93",
+        .value = connected ? status_foreground_color(foreground_is_shell_) :
+                 status_muted_color(foreground_is_shell_),
     });
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {
@@ -349,7 +415,7 @@ void ShellApp::set_status_wifi_level(int level)
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_WIFI_PATH,
         .key = "wifi_tint",
-        .value = "#34C759",
+        .value = status_foreground_color(foreground_is_shell_),
     });
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {
@@ -477,7 +543,7 @@ void ShellApp::refresh_battery_status()
 
     const auto environment = owner_.get_environment();
     const bool portrait = environment.height_px > environment.width_px;
-    const auto icon_color = usb_connected ? "${color.success.fill}" : "${color.text.muted}";
+    const auto icon_color = status_battery_color(foreground_is_shell_, usb_connected);
 
     std::vector<gui::BindingValueUpdate> updates;
     updates.push_back(gui::BindingValueUpdate{
@@ -495,15 +561,18 @@ void ShellApp::refresh_battery_status()
         .key = "battery_text_color",
         .value = icon_color,
     });
-    const auto fill_path = std::string(SUPER_STATUS_BATTERY_PATH) +
-                           "/battery_icon/battery_body/battery_fill";
     updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = fill_path,
+        .absolute_path = SUPER_STATUS_BATTERY_BODY_PATH,
         .key = "battery_color",
         .value = icon_color,
     });
     updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = std::string(SUPER_STATUS_BATTERY_PATH) + "/battery_icon/battery_tip",
+        .absolute_path = SUPER_STATUS_BATTERY_FILL_PATH,
+        .key = "battery_color",
+        .value = icon_color,
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_STATUS_BATTERY_TIP_PATH,
         .key = "battery_color",
         .value = icon_color,
     });
@@ -512,6 +581,35 @@ void ShellApp::refresh_battery_status()
     if (!result) {
         BROOKESIA_LOGW("Failed to refresh Shell battery status: %1%", result.error());
     }
+}
+
+void ShellApp::refresh_status_appearance()
+{
+    if (context_ == nullptr) {
+        return;
+    }
+    const bool on_dark = foreground_is_shell_;
+    std::vector<gui::BindingValueUpdate> updates;
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_STATUS_CLOCK_PATH,
+        .key = "status_text_color",
+        .value = status_foreground_color(on_dark),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_STATUS_BT_PATH,
+        .key = "bt_tint",
+        .value = status_foreground_color(on_dark),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_STATUS_WIFI_PATH,
+        .key = "wifi_tint",
+        .value = wifi_connected_ ? status_foreground_color(on_dark) : status_muted_color(on_dark),
+    });
+    auto result = context_->gui().set_binding_values(updates);
+    if (!result) {
+        BROOKESIA_LOGW("Failed to refresh Shell status appearance: %1%", result.error());
+    }
+    refresh_battery_status();
 }
 
 bool ShellApp::ensure_sntp_service_binding()
@@ -570,6 +668,7 @@ void ShellApp::refresh_status_clock()
     if (context_ == nullptr) {
         return;
     }
+    const bool chinese = context_->gui().get_language() == "zh_CN";
     std::vector<gui::BindingValueUpdate> updates;
     updates.push_back(gui::BindingValueUpdate{
         .absolute_path = SUPER_STATUS_CLOCK_PATH,
@@ -580,6 +679,36 @@ void ShellApp::refresh_status_clock()
         .absolute_path = SUPER_STATUS_CLOCK_DATE_PATH,
         .key = "clock_date_text",
         .value = make_clock_date_text(),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_CLOCK_TIME_PATH,
+        .key = "clock_widget_time",
+        .value = make_clock_text(),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_CLOCK_DATE_PATH,
+        .key = "clock_widget_date",
+        .value = make_widget_date_text(chinese),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_CLOCK_YEAR_PATH,
+        .key = "clock_widget_year",
+        .value = make_widget_year_text(chinese),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_CLOCK_WEEKDAY_PATH,
+        .key = "clock_widget_weekday",
+        .value = make_widget_weekday_text(chinese),
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_MIKU_KICKER_PATH,
+        .key = "miku_kicker",
+        .value = chinese ? "AI 语音助手" : "AI Voice Assistant",
+    });
+    updates.push_back(gui::BindingValueUpdate{
+        .absolute_path = SUPER_HOME_MIKU_SUBTITLE_PATH,
+        .key = "miku_subtitle",
+        .value = chinese ? "随时待命" : "Always ready",
     });
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {

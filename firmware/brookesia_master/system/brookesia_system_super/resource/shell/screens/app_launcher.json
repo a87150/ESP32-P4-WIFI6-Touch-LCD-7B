@@ -8,7 +8,7 @@
         "padding": 0
     },
     "styleRefs": [
-        "shell.desktop"
+        "shell.homeFallback"
     ],
     "children": [
         {
@@ -39,6 +39,7 @@
             "type": "container",
             "id": "content",
             "commonProps": {
+                "clickable": false,
                 "scrollable": false
             },
             "style": {
@@ -47,30 +48,572 @@
             "placement": {
                 "mode": "absolute",
                 "x": 0,
-                "y": "${constant.ui.content.metric.y}",
+                "y": 0,
                 "width": "${env.widthDp}",
-                "height": "${expr(${env.heightDp} - ${constant.ui.content.metric.y})}"
+                "height": "${env.heightDp}"
             },
             "children": [
                 {
                     "type": "container",
-                    "id": "grid_stage",
+                    "id": "widgets",
                     "commonProps": {
-                        "scrollable": true
+                        "clickable": false,
+                        "scrollable": false
                     },
                     "style": {
                         "padding": 0
                     },
+                    "placement": {
+                        "mode": "absolute",
+                        "x": "${expr((${env.widthDp} - ${constant.ui.home.widgetRowWidth}) / 2)}",
+                        "y": "${constant.ui.home.widgetY}",
+                        "width": "${constant.ui.home.widgetRowWidth}",
+                        "height": "${constant.ui.home.widgetHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "container",
+                            "id": "clock_card",
+                            "commonProps": {
+                                "clickable": false,
+                                "scrollable": false
+                            },
+                            "styleRefs": [
+                                "shell.homeClockCard"
+                            ],
+                            "style": {
+                                "padding": 0
+                            },
+                            "placement": {
+                                "mode": "absolute",
+                                "x": 0,
+                                "y": 0,
+                                "width": "${constant.ui.home.widgetWidth}",
+                                "height": "${constant.ui.home.widgetHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "label",
+                                    "id": "date",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "bindings": {
+                                        "labelProps.text": "clock_widget_date"
+                                    },
+                                    "labelProps": {
+                                        "text": "1月1日 星期五"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeClockDate"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "30dp",
+                                        "y": "22dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "time",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "bindings": {
+                                        "labelProps.text": "clock_widget_time"
+                                    },
+                                    "labelProps": {
+                                        "text": "--:--"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeClockTime"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "26dp",
+                                        "y": "44dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "year",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "bindings": {
+                                        "labelProps.text": "clock_widget_year"
+                                    },
+                                    "labelProps": {
+                                        "text": "2027年"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeClockYear"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "30dp",
+                                        "y": "150dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "weekday_badge",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeWeekdayBadge"
+                                    ],
+                                    "layout": {
+                                        "type": "flex",
+                                        "flexFlow": "row",
+                                        "mainAlign": "center",
+                                        "crossAlign": "center"
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "clipCorner": true
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 138dp)}",
+                                        "y": "${expr((${constant.ui.home.widgetHeight} - 108dp) / 2)}",
+                                        "width": "108dp",
+                                        "height": "108dp"
+                                    },
+                                    "children": [
+                                        {
+                                            "type": "label",
+                                            "id": "weekday",
+                                            "commonProps": {
+                                                "clickable": false
+                                            },
+                                            "bindings": {
+                                                "labelProps.text": "clock_widget_weekday"
+                                            },
+                                            "labelProps": {
+                                                "text": "五"
+                                            },
+                                            "styleRefs": [
+                                                "shell.homeWeekdayText"
+                                            ],
+                                            "placement": {
+                                                "mode": "relative",
+                                                "width": "wrap",
+                                                "height": "wrap"
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "container",
+                            "id": "miku_card",
+                            "commonProps": {
+                                "clickable": false,
+                                "scrollable": false
+                            },
+                            "styleRefs": [
+                                "shell.homeMikuCard"
+                            ],
+                            "style": {
+                                "padding": 0,
+                                "clipCorner": true
+                            },
+                            "placement": {
+                                "mode": "absolute",
+                                "x": "${expr(${constant.ui.home.widgetWidth} + ${constant.ui.home.widgetGap})}",
+                                "y": 0,
+                                "width": "${constant.ui.home.widgetWidth}",
+                                "height": "${constant.ui.home.widgetHeight}"
+                            },
+                            "children": [
+                                {
+                                    "type": "container",
+                                    "id": "orb_large",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "83dp",
+                                        "opacity": 28
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 172dp)}",
+                                        "y": "10dp",
+                                        "width": "166dp",
+                                        "height": "166dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "orb_small",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "37dp",
+                                        "opacity": 22
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 80dp)}",
+                                        "y": "94dp",
+                                        "width": "74dp",
+                                        "height": "74dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_glow",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "62dp",
+                                        "opacity": 30
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 168dp)}",
+                                        "y": "30dp",
+                                        "width": "124dp",
+                                        "height": "124dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_bar_1",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "5dp",
+                                        "opacity": 130
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 141dp)}",
+                                        "y": "78dp",
+                                        "width": "10dp",
+                                        "height": "36dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_bar_2",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "5dp",
+                                        "opacity": 190
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 126dp)}",
+                                        "y": "64dp",
+                                        "width": "10dp",
+                                        "height": "64dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_bar_3",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "5dp",
+                                        "opacity": 235
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 111dp)}",
+                                        "y": "46dp",
+                                        "width": "10dp",
+                                        "height": "100dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_bar_4",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "5dp",
+                                        "opacity": 180
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 96dp)}",
+                                        "y": "67dp",
+                                        "width": "10dp",
+                                        "height": "58dp"
+                                    }
+                                },
+                                {
+                                    "type": "container",
+                                    "id": "wave_bar_5",
+                                    "commonProps": {
+                                        "clickable": false,
+                                        "scrollable": false
+                                    },
+                                    "style": {
+                                        "padding": 0,
+                                        "bgColor": "#FFFFFF",
+                                        "radius": "5dp",
+                                        "opacity": 140
+                                    },
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "${expr(${constant.ui.home.widgetWidth} - 81dp)}",
+                                        "y": "76dp",
+                                        "width": "10dp",
+                                        "height": "40dp"
+                                    }
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "kicker",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "bindings": {
+                                        "labelProps.text": "miku_kicker"
+                                    },
+                                    "labelProps": {
+                                        "text": "AI 语音助手"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeMikuKicker"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "30dp",
+                                        "y": "22dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "title",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "labelProps": {
+                                        "text": "Hi Miku"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeMikuTitle"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "28dp",
+                                        "y": "48dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                },
+                                {
+                                    "type": "label",
+                                    "id": "subtitle",
+                                    "commonProps": {
+                                        "clickable": false
+                                    },
+                                    "bindings": {
+                                        "labelProps.text": "miku_subtitle"
+                                    },
+                                    "labelProps": {
+                                        "text": "随时待命"
+                                    },
+                                    "styleRefs": [
+                                        "shell.homeMikuSubtitle"
+                                    ],
+                                    "placement": {
+                                        "mode": "absolute",
+                                        "x": "30dp",
+                                        "y": "132dp",
+                                        "width": "wrap",
+                                        "height": "wrap"
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "page_dots",
+                    "commonProps": {
+                        "clickable": false,
+                        "scrollable": false
+                    },
                     "bindings": {
-                        "placement.x": "grid_x",
-                        "placement.width": "grid_width"
+                        "commonProps.hidden": "page_dots_hidden"
+                    },
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "row",
+                        "mainAlign": "center",
+                        "crossAlign": "center",
+                        "gap": "6dp"
+                    },
+                    "style": {
+                        "padding": 0
                     },
                     "placement": {
                         "mode": "absolute",
-                        "x": "${expr((${env.widthDp} - ${constant.ui.content.metric.launcherGridWidth}) / 2)}",
-                        "y": "${constant.ui.content.metric.launcherGridTop}",
-                        "width": "${constant.ui.content.metric.launcherGridWidth}",
-                        "height": "${expr(${env.heightDp} - ${constant.ui.content.metric.y} - ${constant.ui.content.metric.launcherGridTop})}"
+                        "x": "${expr((${env.widthDp} - ${constant.ui.home.pageDotsWidth}) / 2)}",
+                        "y": "${constant.ui.home.pageDotsY}",
+                        "width": "${constant.ui.home.pageDotsWidth}",
+                        "height": "${constant.ui.home.pageDotsHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "container",
+                            "id": "dot_active",
+                            "commonProps": {
+                                "clickable": false,
+                                "scrollable": false
+                            },
+                            "styleRefs": [
+                                "shell.homePageDotActive"
+                            ],
+                            "placement": {
+                                "mode": "relative",
+                                "width": "22dp",
+                                "height": "8dp"
+                            }
+                        },
+                        {
+                            "type": "container",
+                            "id": "dot_1",
+                            "commonProps": {
+                                "clickable": false,
+                                "scrollable": false
+                            },
+                            "styleRefs": [
+                                "shell.homePageDot"
+                            ],
+                            "placement": {
+                                "mode": "relative",
+                                "width": "8dp",
+                                "height": "8dp"
+                            }
+                        },
+                        {
+                            "type": "container",
+                            "id": "dot_2",
+                            "commonProps": {
+                                "clickable": false,
+                                "scrollable": false
+                            },
+                            "styleRefs": [
+                                "shell.homePageDot"
+                            ],
+                            "placement": {
+                                "mode": "relative",
+                                "width": "8dp",
+                                "height": "8dp"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "dock_bg",
+                    "commonProps": {
+                        "clickable": false,
+                        "scrollable": false
+                    },
+                    "bindings": {
+                        "placement.x": "dock_x",
+                        "placement.width": "dock_width",
+                        "commonProps.hidden": "dock_hidden"
+                    },
+                    "styleRefs": [
+                        "shell.homeDockGlass"
+                    ],
+                    "placement": {
+                        "mode": "absolute",
+                        "x": "${constant.ui.home.dockX}",
+                        "y": "${constant.ui.home.dockY}",
+                        "width": "${constant.ui.home.dockWidth}",
+                        "height": "${constant.ui.home.dockHeight}"
+                    }
+                },
+                {
+                    "type": "container",
+                    "id": "dock_rim",
+                    "commonProps": {
+                        "clickable": false,
+                        "scrollable": false
+                    },
+                    "bindings": {
+                        "placement.x": "dock_x",
+                        "placement.width": "dock_width",
+                        "commonProps.hidden": "dock_hidden"
+                    },
+                    "styleRefs": [
+                        "shell.homeDockRim"
+                    ],
+                    "placement": {
+                        "mode": "absolute",
+                        "x": "${constant.ui.home.dockX}",
+                        "y": "${constant.ui.home.dockY}",
+                        "width": "${constant.ui.home.dockWidth}",
+                        "height": "${constant.ui.home.dockHeight}"
+                    }
+                },
+                {
+                    "type": "container",
+                    "id": "grid_stage",
+                    "commonProps": {
+                        "clickable": false,
+                        "scrollable": false
+                    },
+                    "style": {
+                        "padding": 0
+                    },
+                    "placement": {
+                        "mode": "absolute",
+                        "x": 0,
+                        "y": 0,
+                        "width": "${env.widthDp}",
+                        "height": "${env.heightDp}"
                     },
                     "children": [
                         {
@@ -85,13 +628,6 @@
                             },
                             "style": {
                                 "padding": 0
-                            },
-                            "layout": {
-                                "type": "flex",
-                                "flexFlow": "rowWrap",
-                                "gap": "${constant.ui.content.metric.launcherItemGap}",
-                                "mainAlign": "start",
-                                "crossAlign": "start"
                             },
                             "placement": {
                                 "mode": "absolute",

@@ -66,9 +66,9 @@
             },
             "placement": {
                 "mode": "absolute",
-                "x": "12dp",
+                "x": 0,
                 "y": "${constant.ui.overlay.metric.statusBarExpandedY}",
-                "width": "${expr(${env.widthDp} - 24dp)}",
+                "width": "${env.widthDp}",
                 "height": "${constant.ui.overlay.metric.topBarHeight}"
             },
             "bindings": {
@@ -77,17 +77,80 @@
             "children": [
                 {
                     "type": "container",
-                    "id": "status_left",
+                    "id": "clock",
+                    "commonProps": {
+                        "clickable": false
+                    },
                     "layout": {
                         "type": "flex",
                         "flexFlow": "row",
                         "mainAlign": "start",
                         "crossAlign": "center",
-                        "gap": "${constant.ui.overlay.metric.statusItemGap}"
+                        "gap": "${constant.ui.overlay.metric.statusClockGap}"
                     },
                     "placement": {
                         "mode": "flow",
                         "width": "${constant.ui.overlay.metric.statusRightWidth}",
+                        "height": "${constant.ui.overlay.metric.statusPillHeight}"
+                    },
+                    "children": [
+                        {
+                            "type": "label",
+                            "id": "date",
+                            "labelProps": {
+                                "text": "----.--.--"
+                            },
+                            "bindings": {
+                                "labelProps.text": "clock_date_text"
+                            },
+                            "style": {
+                                "fontSize": "${constant.ui.overlay.metric.statusClockDateFont}"
+                            },
+                            "placement": {
+                                "mode": "flow"
+                            },
+                            "styleRefs": [
+                                "shell.statusTinyMuted"
+                            ],
+                            "commonProps": {
+                                "hidden": true
+                            }
+                        },
+                        {
+                            "type": "label",
+                            "id": "label",
+                            "labelProps": {
+                                "text": "--:--"
+                            },
+                            "bindings": {
+                                "labelProps.text": "clock_text",
+                                "style.textColor": "status_text_color"
+                            },
+                            "style": {
+                                "fontSize": "${constant.ui.overlay.metric.statusClockFont}"
+                            },
+                            "placement": {
+                                "mode": "flow"
+                            },
+                            "styleRefs": [
+                                "shell.statusTiny"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "container",
+                    "id": "status_left",
+                    "layout": {
+                        "type": "flex",
+                        "flexFlow": "row",
+                        "mainAlign": "center",
+                        "crossAlign": "center",
+                        "gap": "${constant.ui.overlay.metric.statusItemGap}"
+                    },
+                    "placement": {
+                        "mode": "flow",
+                        "width": "wrap",
                         "height": "${constant.ui.overlay.metric.statusPillHeight}"
                     },
                     "children": [
@@ -118,8 +181,8 @@
                             },
                             "placement": {
                                 "mode": "flow",
-                                "width": "28dp",
-                                "height": "28dp"
+                                "width": "${constant.ui.overlay.metric.statusIconSize}",
+                                "height": "${constant.ui.overlay.metric.statusIconSize}"
                             }
                         },
                         {
@@ -149,8 +212,8 @@
                             },
                             "placement": {
                                 "mode": "flow",
-                                "width": "28dp",
-                                "height": "28dp"
+                                "width": "${constant.ui.overlay.metric.statusIconSize}",
+                                "height": "${constant.ui.overlay.metric.statusIconSize}"
                             }
                         },
                         {
@@ -180,68 +243,9 @@
                             },
                             "placement": {
                                 "mode": "flow",
-                                "width": "28dp",
-                                "height": "28dp"
+                                "width": "${constant.ui.overlay.metric.statusIconSize}",
+                                "height": "${constant.ui.overlay.metric.statusIconSize}"
                             }
-                        }
-                    ]
-                },
-                {
-                    "type": "container",
-                    "id": "clock",
-                    "commonProps": {
-                        "clickable": false
-                    },
-                    "layout": {
-                        "type": "flex",
-                        "flexFlow": "row",
-                        "mainAlign": "center",
-                        "crossAlign": "center",
-                        "gap": "${constant.ui.overlay.metric.statusClockGap}"
-                    },
-                    "placement": {
-                        "mode": "flow",
-                        "width": "${constant.ui.overlay.metric.statusClockWidth}",
-                        "height": "${constant.ui.overlay.metric.statusPillHeight}"
-                    },
-                    "children": [
-                        {
-                            "type": "label",
-                            "id": "date",
-                            "labelProps": {
-                                "text": "----.--.--"
-                            },
-                            "bindings": {
-                                "labelProps.text": "clock_date_text"
-                            },
-                            "style": {
-                                "fontSize": "${constant.ui.overlay.metric.statusClockDateFont}"
-                            },
-                            "placement": {
-                                "mode": "flow"
-                            },
-                            "styleRefs": [
-                                "shell.statusTinyMuted"
-                            ]
-                        },
-                        {
-                            "type": "label",
-                            "id": "label",
-                            "labelProps": {
-                                "text": "--:--"
-                            },
-                            "bindings": {
-                                "labelProps.text": "clock_text"
-                            },
-                            "style": {
-                                "fontSize": "${constant.ui.overlay.metric.statusClockFont}"
-                            },
-                            "placement": {
-                                "mode": "flow"
-                            },
-                            "styleRefs": [
-                                "shell.statusTiny"
-                            ]
                         }
                     ]
                 },
@@ -276,12 +280,12 @@
                             "imageProps": {
                                 "src": "${image.icon.wifi_level3}",
                                 "innerAlign": "contain",
-                                "recolor": "#34C759"
+                                "recolor": "#FFFFFF"
                             },
                             "placement": {
                                 "mode": "flow",
-                                "width": "${constant.ui.overlay.metric.statusPillHeight}",
-                                "height": "${constant.ui.overlay.metric.statusPillHeight}"
+                                "width": "${constant.ui.overlay.metric.statusIconSize}",
+                                "height": "${constant.ui.overlay.metric.statusIconSize}"
                             }
                         },
                         {
@@ -297,12 +301,12 @@
                             "imageProps": {
                                 "src": "${image.icon.bt}",
                                 "innerAlign": "contain",
-                                "recolor": "#8E8E93"
+                                "recolor": "#FFFFFF"
                             },
                             "placement": {
                                 "mode": "flow",
-                                "width": "${constant.ui.overlay.metric.statusPillHeight}",
-                                "height": "${constant.ui.overlay.metric.statusPillHeight}"
+                                "width": "${constant.ui.overlay.metric.statusIconSize}",
+                                "height": "${constant.ui.overlay.metric.statusIconSize}"
                             }
                         },
                         {
@@ -341,7 +345,7 @@
                                             "id": "battery_body",
                                             "style": {
                                                 "borderWidth": "2dp",
-                                                "borderColor": "${color.text.muted}",
+                                                "borderColor": "#FFFFFF",
                                                 "radius": "4dp",
                                                 "padding": "2dp"
                                             },
@@ -360,7 +364,7 @@
                                                         "style.bgColor": "battery_color"
                                                     },
                                                     "style": {
-                                                        "bgColor": "${color.text.muted}",
+                                                        "bgColor": "#FFFFFF",
                                                         "radius": "2dp"
                                                     },
                                                     "placement": {
@@ -375,6 +379,9 @@
                                                 "flexFlow": "row",
                                                 "mainAlign": "center",
                                                 "crossAlign": "center"
+                                            },
+                                            "bindings": {
+                                                "style.borderColor": "battery_color"
                                             }
                                         },
                                         {
@@ -384,7 +391,7 @@
                                                 "style.bgColor": "battery_color"
                                             },
                                             "style": {
-                                                "bgColor": "${color.text.muted}",
+                                                "bgColor": "#FFFFFF",
                                                 "radius": "1dp"
                                             },
                                             "placement": {
@@ -413,6 +420,9 @@
                                     },
                                     "placement": {
                                         "mode": "flow"
+                                    },
+                                    "commonProps": {
+                                        "hidden": true
                                     }
                                 }
                             ]

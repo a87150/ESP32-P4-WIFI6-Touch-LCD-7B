@@ -150,6 +150,7 @@ std::expected<void, std::string> ShellApp::on_stop(core::AppContext &context)
     stop_expansion_notifications();
     disconnect_launcher_actions();
     launcher_instance_to_app_.clear();
+    launcher_dock_instance_ids_.clear();
     launcher_populated_ = false;
     cancel_pending_launch();
     unmount_message_dialog();

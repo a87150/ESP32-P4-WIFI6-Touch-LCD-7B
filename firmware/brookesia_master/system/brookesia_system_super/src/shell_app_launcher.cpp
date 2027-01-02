@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,9 +32,19 @@
 namespace esp_brookesia::system::super {
 namespace {
 
-inline constexpr int32_t LAUNCHER_ITEM_WIDTH = 112;
-inline constexpr int32_t LAUNCHER_ITEM_HEIGHT = 112;
-inline constexpr int32_t LAUNCHER_ITEM_GAP = 18;
+inline constexpr int32_t LAUNCHER_BASE_STAGE_WIDTH = 1024;
+inline constexpr int32_t LAUNCHER_BASE_STAGE_HEIGHT = 600;
+inline constexpr int32_t LAUNCHER_GRID_COLUMNS = 4;
+inline constexpr int32_t LAUNCHER_DOCK_MAX_APPS = 4;
+inline constexpr int32_t LAUNCHER_BASE_ITEM_WIDTH = 144;
+inline constexpr int32_t LAUNCHER_BASE_ITEM_HEIGHT = 134;
+inline constexpr int32_t LAUNCHER_BASE_ITEM_GAP = 24;
+inline constexpr int32_t LAUNCHER_BASE_GRID_TOP = 250;
+inline constexpr int32_t LAUNCHER_BASE_DOCK_ITEM = 100;
+inline constexpr int32_t LAUNCHER_BASE_DOCK_GAP = 18;
+inline constexpr int32_t LAUNCHER_BASE_DOCK_PAD_X = 40;
+inline constexpr int32_t LAUNCHER_BASE_DOCK_HEIGHT = 116;
+inline constexpr int32_t LAUNCHER_BASE_DOCK_BOTTOM_MARGIN = 28;
 using SteadyClock = std::chrono::steady_clock;
 using SteadyTimePoint = SteadyClock::time_point;
 
@@ -170,6 +181,7 @@ std::expected<void, std::string> ShellApp::populate_launcher(core::AppContext &c
     launcher_slot_count_ = 0;
     launcher_order_.clear();
     launcher_instance_to_app_.clear();
+    launcher_dock_instance_ids_.clear();
     launcher_populated_ = false;
 
     std::vector<core::AppInfo> visible_apps;
@@ -186,50 +198,95 @@ std::expected<void, std::string> ShellApp::populate_launcher(core::AppContext &c
     const auto fallback_width = static_cast<int32_t>(
                                     std::max(1.0F, static_cast<float>(environment.width_px) / density)
                                 );
+    const auto fallback_height = static_cast<int32_t>(
+                                     std::max(1.0F, static_cast<float>(environment.height_px) / density)
+                                 );
     const auto content_frame = context.gui().get_view_frame(SUPER_LAUNCHER_CONTENT_PATH);
-    const auto available_width = content_frame.has_value() ?
-                                 std::max<int32_t>(content_frame->width, LAUNCHER_ITEM_WIDTH) :
-                                 std::max<int32_t>(fallback_width, LAUNCHER_ITEM_WIDTH);
-    // Keep a comfortable margin on both sides of the screen, then lay the apps out
-    // from left to right inside the grid. Centering each row made the icons pile up
-    // in the middle of the screen, which looked worse than a plain left-to-right flow.
-    const auto launcher_margin_x = std::clamp<int32_t>(available_width / 16, 32, 96);
-    const auto launcher_grid_width = std::max<int32_t>(
-                                         available_width - launcher_margin_x * 2,
-                                         LAUNCHER_ITEM_WIDTH
-                                     );
-    const auto launcher_grid_x = launcher_margin_x;
-    const auto launcher_columns = std::max<int32_t>(
-                                      1,
-                                      (launcher_grid_width + LAUNCHER_ITEM_GAP) /
-                                      (LAUNCHER_ITEM_WIDTH + LAUNCHER_ITEM_GAP)
-                                  );
+    const auto stage_frame = context.gui().get_view_frame(SUPER_LAUNCHER_GRID_STAGE_PATH);
+    const auto stage_width = stage_frame.has_value() ?
+                             std::max<int32_t>(stage_frame->width, 1) :
+                             (content_frame.has_value() ? std::max<int32_t>(content_frame->width, 1)
+                              : std::max<int32_t>(fallback_width, 1));
+    const auto stage_height = stage_frame.has_value() ?
+                              std::max<int32_t>(stage_frame->height, 1) :
+                              (content_frame.has_value() ? std::max<int32_t>(content_frame->height, 1)
+                               : std::max<int32_t>(fallback_height, 1));
+
+    // Home-screen composition is authored for 1024x600 and scales uniformly to
+    // other landscape panels. The first four visible apps sit in the icon grid;
+    // up to four remaining apps move into the translucent dock.
+    const float scale = std::clamp(
+                            std::min(
+                                static_cast<float>(stage_width) / static_cast<float>(LAUNCHER_BASE_STAGE_WIDTH),
+                                static_cast<float>(stage_height) / static_cast<float>(LAUNCHER_BASE_STAGE_HEIGHT)
+                            ),
+                            0.35F, 1.5F
+                        );
+    auto scaled = [scale](int32_t value) {
+        return std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(value) * scale)));
+    };
+
+    const auto item_width = scaled(LAUNCHER_BASE_ITEM_WIDTH);
+    const auto item_height = scaled(LAUNCHER_BASE_ITEM_HEIGHT);
+    const auto item_gap = scaled(LAUNCHER_BASE_ITEM_GAP);
+    const auto grid_width = LAUNCHER_GRID_COLUMNS * item_width + (LAUNCHER_GRID_COLUMNS - 1) * item_gap;
+    const auto grid_x = std::max<int32_t>(0, (stage_width - grid_width) / 2);
+    const auto grid_top = scaled(LAUNCHER_BASE_GRID_TOP);
+
+    const auto dock_item = scaled(LAUNCHER_BASE_DOCK_ITEM);
+    const auto dock_gap = scaled(LAUNCHER_BASE_DOCK_GAP);
+    const auto dock_pad_x = scaled(LAUNCHER_BASE_DOCK_PAD_X);
+    const auto dock_height = scaled(LAUNCHER_BASE_DOCK_HEIGHT);
+    const auto dock_bottom_margin = scaled(LAUNCHER_BASE_DOCK_BOTTOM_MARGIN);
+    const auto dock_y = std::max<int32_t>(0, stage_height - dock_bottom_margin - dock_height);
+
+    const auto first_row_capacity = static_cast<size_t>(LAUNCHER_GRID_COLUMNS);
+    const auto dock_app_count = visible_apps.size() > first_row_capacity ?
+                                std::min<size_t>(
+                                    visible_apps.size() - first_row_capacity,
+                                    static_cast<size_t>(LAUNCHER_DOCK_MAX_APPS)
+                                ) : 0;
+    const auto grid_app_count = visible_apps.size() - dock_app_count;
+
+    int32_t dock_x = 0;
+    int32_t dock_width = 0;
+    if (dock_app_count > 0) {
+        const auto dock_inner_width = static_cast<int32_t>(dock_app_count) * dock_item +
+                                      static_cast<int32_t>(dock_app_count - 1) * dock_gap;
+        dock_width = dock_inner_width + dock_pad_x * 2;
+        dock_x = std::max<int32_t>(0, (stage_width - dock_width) / 2);
+    }
+    const auto dock_hidden = dock_app_count == 0 ? "true" : "false";
+
     std::vector<gui::BindingValueUpdate> binding_updates;
-    add_binding_update(binding_updates, SUPER_LAUNCHER_GRID_STAGE_PATH, "grid_x", std::to_string(launcher_grid_x));
-    add_binding_update(
-        binding_updates,
-        SUPER_LAUNCHER_GRID_STAGE_PATH,
-        "grid_width",
-        std::to_string(launcher_grid_width)
-    );
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_BG_PATH, "dock_x", std::to_string(dock_x));
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_BG_PATH, "dock_width", std::to_string(dock_width));
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_BG_PATH, "dock_hidden", dock_hidden);
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_RIM_PATH, "dock_x", std::to_string(dock_x));
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_RIM_PATH, "dock_width", std::to_string(dock_width));
+    add_binding_update(binding_updates, SUPER_HOME_DOCK_RIM_PATH, "dock_hidden", dock_hidden);
+    add_binding_update(binding_updates, SUPER_HOME_PAGE_DOTS_PATH, "page_dots_hidden", dock_hidden);
 
     launcher_slot_count_ = 0;
 
-    // The scroll range must be measured against the scroll viewport (the grid
-    // stage), not the outer content container: the stage is inset by
-    // `launcherGridTop`, so using the taller content frame left a permanent
-    // ~22px scroll range that clipped the top of the first icon row.
-    const auto stage_frame = context.gui().get_view_frame(SUPER_LAUNCHER_GRID_STAGE_PATH);
-    int32_t content_height = stage_frame.has_value() ? std::max<int32_t>(stage_frame->height, 1) : 1;
+    int32_t content_height = stage_height;
     for (size_t i = 0; i < visible_apps.size(); ++i) {
         const auto &app = visible_apps[i];
-        const auto column = static_cast<int32_t>(i % static_cast<size_t>(launcher_columns));
-        const auto row = static_cast<int32_t>(i / static_cast<size_t>(launcher_columns));
-        // Lay every row out from left to right inside the grid; the margin comes
-        // from the grid offset so the icons never sit too close to the screen edge.
-        const auto item_x = column * (LAUNCHER_ITEM_WIDTH + LAUNCHER_ITEM_GAP);
-        const auto item_y = row * (LAUNCHER_ITEM_HEIGHT + LAUNCHER_ITEM_GAP);
-        content_height = std::max(content_height, item_y + LAUNCHER_ITEM_HEIGHT);
+        const bool in_dock = i >= grid_app_count;
+        int32_t item_x = 0;
+        int32_t item_y = 0;
+        if (in_dock) {
+            const auto dock_index = i - grid_app_count;
+            item_x = dock_x + dock_pad_x +
+                     static_cast<int32_t>(dock_index) * (dock_item + dock_gap);
+            item_y = dock_y + (dock_height - dock_item) / 2;
+        } else {
+            const auto column = static_cast<int32_t>(i % static_cast<size_t>(LAUNCHER_GRID_COLUMNS));
+            const auto row = static_cast<int32_t>(i / static_cast<size_t>(LAUNCHER_GRID_COLUMNS));
+            item_x = grid_x + column * (item_width + item_gap);
+            item_y = grid_top + row * (item_height + item_gap);
+            content_height = std::max(content_height, item_y + item_height);
+        }
 
         const auto instance_id = make_launcher_item_instance_id(app.app_id);
         const auto instance_path = make_launcher_item_path(app.app_id);
@@ -240,6 +297,7 @@ std::expected<void, std::string> ShellApp::populate_launcher(core::AppContext &c
         const auto display_name = get_app_display_name(app);
 
         auto create_result = context.gui().create_view(
+                                 in_dock ? SUPER_LAUNCHER_DOCK_BUTTON_TEMPLATE_ID :
                                  SUPER_LAUNCHER_BUTTON_TEMPLATE_ID,
                                  SUPER_LAUNCHER_ITEM_LAYER_PATH,
                                  instance_id
@@ -250,7 +308,9 @@ std::expected<void, std::string> ShellApp::populate_launcher(core::AppContext &c
 
         add_binding_update(binding_updates, instance_path, "x", std::to_string(item_x));
         add_binding_update(binding_updates, instance_path, "y", std::to_string(item_y));
-        add_binding_update(binding_updates, label_path, "name", display_name);
+        if (!in_dock) {
+            add_binding_update(binding_updates, label_path, "name", display_name);
+        }
         if (has_image_icon) {
             add_binding_update(
                 binding_updates,
@@ -268,6 +328,9 @@ std::expected<void, std::string> ShellApp::populate_launcher(core::AppContext &c
         }
 
         launcher_instance_to_app_.emplace(instance_id, app.app_id);
+        if (in_dock) {
+            launcher_dock_instance_ids_.insert(instance_id);
+        }
     }
 
     static constexpr std::array launcher_actions = {
@@ -341,6 +404,7 @@ std::expected<void, std::string> ShellApp::refresh_environment()
             continue;
         }
 
+        const auto instance_id = make_launcher_item_instance_id(app.app_id);
         const auto instance_path = std::string(SUPER_LAUNCHER_PATH_PREFIX) + std::to_string(app.app_id);
         const auto label_path = instance_path + "/" + SUPER_LAUNCHER_LABEL_ID;
         const auto fallback_icon_path = instance_path + "/" + SUPER_LAUNCHER_FALLBACK_ICON_ID;
@@ -349,7 +413,9 @@ std::expected<void, std::string> ShellApp::refresh_environment()
         const auto display_name = get_app_display_name(app);
         const auto fallback_text = has_image_icon ? std::string() : get_app_icon_text(display_name);
 
-        add_binding_update(updates, label_path, "name", display_name);
+        if (launcher_dock_instance_ids_.find(instance_id) == launcher_dock_instance_ids_.end()) {
+            add_binding_update(updates, label_path, "name", display_name);
+        }
         if (has_image_icon) {
             add_binding_update(
                 updates,
@@ -373,6 +439,7 @@ std::expected<void, std::string> ShellApp::refresh_environment()
             return binding_result;
         }
     }
+    refresh_status_clock();
 
     return {};
 }
