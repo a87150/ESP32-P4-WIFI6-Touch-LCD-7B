@@ -52,8 +52,7 @@
                     "padding": 0,
                     "bgColor": "",
                     "borderWidth": "0dp",
-                    "radius": "21dp",
-                    "clipCorner": true
+                    "radius": "21dp"
                 },
                 "placement": {
                     "width": "${constant.ui.content.metric.launcherDockIconTileSize}",

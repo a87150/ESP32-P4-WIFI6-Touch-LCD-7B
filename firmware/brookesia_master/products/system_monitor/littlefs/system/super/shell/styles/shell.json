@@ -136,8 +136,7 @@
         "shell.launcherIconTile": {
             "bgColor": "",
             "borderWidth": "0dp",
-            "radius": "24dp",
-            "clipCorner": true
+            "radius": "24dp"
         },
         "shell.launcherAppLabel": {
             "textColor": "#FFFFFF",
@@ -392,9 +391,7 @@
             "fontSize": "18sp"
         },
         "shell.homeDockGlass": {
-            "bgColor": "#FFFFFF",
-            "bgGradientColor": "#DCE8FF",
-            "bgGradientDirection": "vertical",
+            "bgColor": "#EEF4FF",
             "radius": "${constant.ui.home.dockRadius}",
             "borderWidth": "0dp",
             "opacity": 66

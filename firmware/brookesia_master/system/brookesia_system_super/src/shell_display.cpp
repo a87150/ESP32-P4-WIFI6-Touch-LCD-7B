@@ -105,6 +105,8 @@ void ShellApp::unmount_overlay()
     loading_owners_.clear();
     launch_overlay_active_ = false;
     overlay_mounted_ = false;
+    status_clock_cache_valid_ = false;
+    battery_status_cache_valid_ = false;
 }
 
 

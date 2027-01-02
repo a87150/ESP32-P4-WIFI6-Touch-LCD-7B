@@ -178,8 +178,7 @@
                                         "crossAlign": "center"
                                     },
                                     "style": {
-                                        "padding": 0,
-                                        "clipCorner": true
+                                        "padding": 0
                                     },
                                     "placement": {
                                         "mode": "absolute",
@@ -225,8 +224,7 @@
                                 "shell.homeMikuCard"
                             ],
                             "style": {
-                                "padding": 0,
-                                "clipCorner": true
+                                "padding": 0
                             },
                             "placement": {
                                 "mode": "absolute",

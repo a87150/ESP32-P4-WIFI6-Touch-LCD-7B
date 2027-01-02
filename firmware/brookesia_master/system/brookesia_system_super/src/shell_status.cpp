@@ -545,42 +545,64 @@ void ShellApp::refresh_battery_status()
     const bool portrait = environment.height_px > environment.width_px;
     const auto icon_color = status_battery_color(foreground_is_shell_, usb_connected);
 
-    std::vector<gui::BindingValueUpdate> updates;
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_PATH,
-        .key = "battery_hidden",
-        .value = bool_to_binding(portrait),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_TEXT_PATH,
-        .key = "battery_text",
-        .value = battery_text,
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_TEXT_PATH,
-        .key = "battery_text_color",
-        .value = icon_color,
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_BODY_PATH,
-        .key = "battery_color",
-        .value = icon_color,
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_FILL_PATH,
-        .key = "battery_color",
-        .value = icon_color,
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_BATTERY_TIP_PATH,
-        .key = "battery_color",
-        .value = icon_color,
-    });
+    if (!battery_status_cache_valid_) {
+        battery_hidden_cache_.clear();
+        battery_text_cache_.clear();
+        battery_text_color_cache_.clear();
+        battery_color_cache_.clear();
+    }
 
+    // Only push bindings whose values actually changed. The status timer runs
+    // once per second; unconditional updates force LVGL to re-render the
+    // status bar (and every bound widget) even when nothing changed.
+    std::vector<gui::BindingValueUpdate> updates;
+    auto append_if_changed = [&updates](std::string &cache, const char *path, const char *key,
+    const std::string &value) {
+        if (cache == value) {
+            return;
+        }
+        cache = value;
+        updates.push_back(gui::BindingValueUpdate{
+            .absolute_path = path,
+            .key = key,
+            .value = value,
+        });
+    };
+
+    const auto battery_hidden = bool_to_binding(portrait);
+    append_if_changed(battery_hidden_cache_, SUPER_STATUS_BATTERY_PATH, "battery_hidden", battery_hidden);
+    append_if_changed(battery_text_cache_, SUPER_STATUS_BATTERY_TEXT_PATH, "battery_text", battery_text);
+    append_if_changed(battery_text_color_cache_, SUPER_STATUS_BATTERY_TEXT_PATH, "battery_text_color", icon_color);
+    if (battery_color_cache_ != icon_color) {
+        battery_color_cache_ = icon_color;
+        updates.push_back(gui::BindingValueUpdate{
+            .absolute_path = SUPER_STATUS_BATTERY_BODY_PATH,
+            .key = "battery_color",
+            .value = icon_color,
+        });
+        updates.push_back(gui::BindingValueUpdate{
+            .absolute_path = SUPER_STATUS_BATTERY_FILL_PATH,
+            .key = "battery_color",
+            .value = icon_color,
+        });
+        updates.push_back(gui::BindingValueUpdate{
+            .absolute_path = SUPER_STATUS_BATTERY_TIP_PATH,
+            .key = "battery_color",
+            .value = icon_color,
+        });
+    }
+
+    if (updates.empty()) {
+        battery_status_cache_valid_ = true;
+        return;
+    }
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {
+        battery_status_cache_valid_ = false;
         BROOKESIA_LOGW("Failed to refresh Shell battery status: %1%", result.error());
+        return;
     }
+    battery_status_cache_valid_ = true;
 }
 
 void ShellApp::refresh_status_appearance()
@@ -668,52 +690,70 @@ void ShellApp::refresh_status_clock()
     if (context_ == nullptr) {
         return;
     }
+    if (!status_clock_cache_valid_) {
+        status_clock_text_cache_.clear();
+        status_clock_date_cache_.clear();
+        home_clock_time_cache_.clear();
+        home_clock_date_cache_.clear();
+        home_clock_year_cache_.clear();
+        home_clock_weekday_cache_.clear();
+        home_miku_kicker_cache_.clear();
+        home_miku_subtitle_cache_.clear();
+    }
+
     const bool chinese = context_->gui().get_language() == "zh_CN";
+    const auto clock_text = make_clock_text();
     std::vector<gui::BindingValueUpdate> updates;
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_CLOCK_PATH,
-        .key = "clock_text",
-        .value = make_clock_text(),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_STATUS_CLOCK_DATE_PATH,
-        .key = "clock_date_text",
-        .value = make_clock_date_text(),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_CLOCK_TIME_PATH,
-        .key = "clock_widget_time",
-        .value = make_clock_text(),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_CLOCK_DATE_PATH,
-        .key = "clock_widget_date",
-        .value = make_widget_date_text(chinese),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_CLOCK_YEAR_PATH,
-        .key = "clock_widget_year",
-        .value = make_widget_year_text(chinese),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_CLOCK_WEEKDAY_PATH,
-        .key = "clock_widget_weekday",
-        .value = make_widget_weekday_text(chinese),
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_MIKU_KICKER_PATH,
-        .key = "miku_kicker",
-        .value = chinese ? "AI 语音助手" : "AI Voice Assistant",
-    });
-    updates.push_back(gui::BindingValueUpdate{
-        .absolute_path = SUPER_HOME_MIKU_SUBTITLE_PATH,
-        .key = "miku_subtitle",
-        .value = chinese ? "随时待命" : "Always ready",
-    });
+    auto append_if_changed = [&updates](std::string &cache, const char *path, const char *key,
+    const std::string &value) {
+        if (cache == value) {
+            return;
+        }
+        cache = value;
+        updates.push_back(gui::BindingValueUpdate{
+            .absolute_path = path,
+            .key = key,
+            .value = value,
+        });
+    };
+
+    // The status timer runs every second, but the displayed strings only change
+    // once a minute (or once a day / on a language switch). Skipping unchanged
+    // bindings avoids re-rendering the large home widgets and the status bar on
+    // every tick, which otherwise stalls touch and launch animations.
+    append_if_changed(status_clock_text_cache_, SUPER_STATUS_CLOCK_PATH, "clock_text", clock_text);
+    append_if_changed(status_clock_date_cache_, SUPER_STATUS_CLOCK_DATE_PATH, "clock_date_text", make_clock_date_text());
+    append_if_changed(home_clock_time_cache_, SUPER_HOME_CLOCK_TIME_PATH, "clock_widget_time", clock_text);
+    append_if_changed(
+        home_clock_date_cache_, SUPER_HOME_CLOCK_DATE_PATH, "clock_widget_date", make_widget_date_text(chinese)
+    );
+    append_if_changed(
+        home_clock_year_cache_, SUPER_HOME_CLOCK_YEAR_PATH, "clock_widget_year", make_widget_year_text(chinese)
+    );
+    append_if_changed(
+        home_clock_weekday_cache_, SUPER_HOME_CLOCK_WEEKDAY_PATH, "clock_widget_weekday",
+        make_widget_weekday_text(chinese)
+    );
+    append_if_changed(
+        home_miku_kicker_cache_, SUPER_HOME_MIKU_KICKER_PATH, "miku_kicker",
+        chinese ? "AI 语音助手" : "AI Voice Assistant"
+    );
+    append_if_changed(
+        home_miku_subtitle_cache_, SUPER_HOME_MIKU_SUBTITLE_PATH, "miku_subtitle",
+        chinese ? "随时待命" : "Always ready"
+    );
+
+    if (updates.empty()) {
+        status_clock_cache_valid_ = true;
+        return;
+    }
     auto result = context_->gui().set_binding_values(updates);
     if (!result) {
+        status_clock_cache_valid_ = false;
         BROOKESIA_LOGW("Failed to refresh Shell status clock: %1%", result.error());
+        return;
     }
+    status_clock_cache_valid_ = true;
 }
 
 void ShellApp::schedule_status_clock_timer()
